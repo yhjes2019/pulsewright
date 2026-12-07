@@ -219,7 +219,22 @@ eq('esc escapes angle brackets', C.esc('<b>'), '&lt;b&gt;');
 eq('esc escapes ampersand first', C.esc('&lt;'), '&amp;lt;');
 
 ok('VERSION is a string', typeof C.VERSION === 'string' && C.VERSION.length > 0);
-eq('export surface', Object.keys(C).length, 30);
+eq('export surface', Object.keys(C).length, 31);
+
+/* ------------------------------------------------------ library profile */
+
+const lp = C.libraryProfile([metaA, metaB, metaB]);
+eq('libraryProfile total', lp.total, 3);
+eq('libraryProfile counts missing DOI', lp.noDoi, 2);
+eq('libraryProfile counts missing abstract', lp.noAbstract, 2);
+eq('libraryProfile counts duplicates', lp.duplicates, 1);
+eq('libraryProfile readable = total - noAttachment', lp.readable, 3 - lp.noAttachment);
+eq('libraryProfile peak is the tallest month', lp.peak, 3);
+eq('libraryProfile tags are ranked', lp.tags[0].tag, '刻意练习');
+ok('libraryProfile span covers the range', lp.span.indexOf('→') > 0, lp.span);
+eq('libraryProfile on empty', C.libraryProfile([]).total, 0);
+eq('libraryProfile months cap', C.libraryProfile([metaA, metaB], { months: 1 }).months.length, 1);
+eq('libraryProfile tags cap', C.libraryProfile([metaA, metaA, metaB], { tags: 1 }).tags.length, 1);
 
 /* ------------------------------------------------------------- report */
 

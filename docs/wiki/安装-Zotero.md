@@ -6,13 +6,15 @@
 
 ## 装 `.xpi`
 
-1. 从 [Releases](https://gitee.com/yhjes2019/pulsewright/releases) 或仓库 `zotero/` 目录拿到 `pulsewright-<版本>.xpi`
+1. 从 [Releases](https://gitee.com/yhjes2019/pulsewright/releases) 或仓库 `dist/` 拿到 `pulsewright-<版本>.xpi`（源码在 `zotero/`，打一次 `npm run build` 就会生成）
 2. 打开 Zotero → 工具 → 插件
 3. 点右上齿轮 → **Install Plugin From File…**
 4. 选那个 `.xpi`
 5. 重启 Zotero
 
 装好后工具菜单里会多一项「六问」，工具栏会多一个脉搏图标。
+
+> 2.0.0 起面板是**七段**：六问之后多一段「这个库的整体画像」，头部还多一条七问完成度进度条。见 [Zotero 的六问](Zotero-六问)。
 
 > 以后检查更新走 Gitee（`gitee.com/yhjes2019/pulsewright/raw/main/zotero/updates.json`），不要求能连上 GitHub。同样的安装包在 [GitHub Releases](https://github.com/yhjes2019/pulsewright/releases) 也有一份。
 

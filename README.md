@@ -7,10 +7,10 @@
 <br clear="left" />
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![version](https://img.shields.io/badge/version-1.1.5-green.svg)](https://github.com/yhjes2019/pulsewright/releases)
+[![version](https://img.shields.io/badge/version-2.0.0-green.svg)](https://github.com/yhjes2019/pulsewright/releases)
 [![min obsidian](https://img.shields.io/badge/Obsidian-%E2%89%A5%201.6.0-7c3aed.svg)](https://obsidian.md)
-[![tests](https://img.shields.io/badge/tests-321%20passing-brightgreen.svg)](tests/kp_test.js)
-[![zotero tests](https://img.shields.io/badge/zotero%20tests-93%20passing-brightgreen.svg)](zotero/tests/core.test.js)
+[![tests](https://img.shields.io/badge/tests-365%20passing-brightgreen.svg)](tests/kp_test.js)
+[![zotero tests](https://img.shields.io/badge/zotero%20tests-104%20passing-brightgreen.svg)](zotero/tests/core.test.js)
 
 **中文** ｜ [English](#english)
 
@@ -25,6 +25,8 @@
 Obsidian 自带的反向链接和图谱解决不了这些。市面上的同类面板我也试过，多数要么要注册账号，要么得联网校验一下，要么不开源——我不太想把整个笔记库的统计交给一个看不见内部的东西。
 
 所以就有了这个。它的目标很窄：把库里的 Markdown 读一遍，算出一堆关于你的数字，画出来，然后闭嘴。
+
+**2.0.0 三个端同版本。** Obsidian、Zotero、DSH 一起到 2.0.0，主题是「检索到手边、节奏看得见」。笔记地图的搜索框现在连正文一起搜，命中处给你一行片段；知识复盘页多了一张写作节律卡，用真实的编辑会话算出写作天数、会话段数、累计分钟和深度日，下面是最近 21 天的柱状。Zotero 端补了第 7 段「这个库的整体画像」，DSH 端把月相压缩了六成、加载快了一截。详细清单在 [CHANGELOG.md](CHANGELOG.md)。
 
 **1.1.5 只修一件事：第一次打开。**之前装完看到一屏 0 加一句「还没有索引到笔记」，那是实话但没有用，多数人看完就关了。现在空库先给一张三步卡（写点什么 / 回来看一眼 / 攒够几天），旁边一个「先看看示例数据」，用九十天假数据把页面点亮——只活在内存里，不写 `data.json`，不进分享卡，待在示例里时连库都不扫。另外「今天」页和数据页各能一键导出这一周的图，1080×1440，只含统计不含笔记标题。
 
@@ -125,6 +127,12 @@ Obsidian 自带的反向链接和图谱解决不了这些。市面上的同类�
 
 示例数据只存在于内存：不写 `data.json`、不进历史、不进导出和备份、不进分享卡和周报；待在示例里的时候它连你的库都不扫，所以不会覆盖真实索引。
 
+### 老库导进来之后，时间线怎么回填
+
+刚把一堆旧笔记拖进库的时候，文件系统给的创建时间往往全是「复制那一天」，看上去像一天写了一整库。所以取日期时按这个顺序找：frontmatter 的 `created` → `date` → 文件名或路径里的日期（`2026-11-20`、`2026.11.20`、`2026年3月8日`、`20261120` 都认，年份限 1990–2099 且会做日历往返校验，`2026-02-31` 这种不算）→ 文件创建时间 → 修改时间。
+
+路径日期只在前几项都缺的时候才用，不会覆盖你 frontmatter 里写的日期。有了这一步，整库导入的旧笔记也能落到正确的日子上，热力图和月相不至于挤成一根柱。
+
 ## 分享卡
 
 数据页最底下那张卡可以导出：一张 1080×1440 的 PNG，加一份同版 SVG，落在 `<数据目录>/导出/`。也可以只复制文案，粘到哪儿都行（剪贴板拿不到的时候会退化成写一个 `.txt`）。
@@ -171,15 +179,15 @@ Zotero **7.0 – 10.x** 可装。装好以后选中一条文献，从工具菜�
 
 已经上架 Obsidian 社区市场，直接在「设置 → 第三方插件 → 浏览」里搜 `Pulsewright` 就能装。想手动装也行，两种包都在 [Releases](https://github.com/yhjes2019/pulsewright/releases) 里。
 
-**Zotero 端另发。**下 `pulsewright-1.1.0.xpi`，Zotero 里「工具 → 插件 → 齿轮 → 从文件安装」，选它。装完选中文献按 `Ctrl + Shift + 6`。
+**Zotero 端另发。**下 `pulsewright-2.0.0.xpi`，Zotero 里「工具 → 插件 → 齿轮 → 从文件安装」，选它。装完选中文献按 `Ctrl + Shift + 6`。
 
-**Windows 最省事：跑安装程序。** 下载 `Pulsewright-Setup-1.1.5.exe` 双击。它会读出你机器上所有登记过的库列出来，选一个点「安装到这个库」就完事。列表里没有你的库，就点「浏览其他库…」自己选文件夹。
+**Windows 最省事：跑安装程序。** 下载 `Pulsewright-Setup-2.0.0.exe` 双击。它会读出你机器上所有登记过的库列出来，选一个点「安装到这个库」就完事。列表里没有你的库，就点「浏览其他库…」自己选文件夹。
 
 装完打开 Obsidian → 设置 → 第三方插件 → 关掉「安全模式 / 受限模式」→ 启用 Pulsewright。如果 Obsidian 本来就开着，`Ctrl + R` 重新加载一下。
 
 安装器没有数字签名，Windows 的 SmartScreen 大概率会拦一下，点「更多信息」→「仍要运行」就行。它只做一件事：把三个文件复制进你选的库的 `.obsidian/plugins/pulsewright/`。不写注册表，不装服务，不改系统设置。
 
-**其他系统：解压压缩包。** 下载 `pulsewright-1.1.5.zip`，解压出一个 `pulsewright` 文件夹，里面是插件本体和一份《安装说明.txt》。然后：
+**其他系统：解压压缩包。** 下载 `pulsewright-2.0.0.zip`，解压出一个 `pulsewright` 文件夹，里面是插件本体和一份《安装说明.txt》。然后：
 
 1. 找到你的库目录，就是放 `.md` 文件的那个文件夹
 2. 进 `.obsidian/plugins/`（没有 `plugins` 就自己建一个）
@@ -201,7 +209,7 @@ cp -r pulsewright <你的库>/.obsidian/plugins/pulsewright
 Copy-Item -Recurse .\pulsewright "$env:USERPROFILE\Documents\你的库\.obsidian\plugins\pulsewright"
 ```
 
-不需要 `npm install`，也没有任何第三方运行时依赖——`main.js` 就是能直接跑的源码。仓库里有个 `npm run build`，只是把三个文件拷进 `dist/` 并核对版本号，不做打包。
+不需要 `npm install`，也没有任何第三方运行时依赖——`main.js` 就是能直接跑的源码。仓库里有两个脚本：`npm run build` 把三个文件拷进 `dist/` 并核对版本号；`npm run package` 在此之上再产出 `pulsewright-2.0.0.zip`（带安装说明）和 `Pulsewright-Setup-2.0.0.exe`（安装器，用系统自带的 `csc.exe` 编译 `scripts/setup/Installer.cs`，不需要 .NET SDK 或 Inno Setup）。
 
 装了 [BRAT](https://github.com/TfTHacker/obsidian42-brat) 的话，添加 `yhjes2019/pulsewright` 就行，以后更新走 BRAT 的检查更新。
 
@@ -316,6 +324,23 @@ CSV 的列是 `date,score,words,notes,links,revisions,focus_sec,interact_sec,qua
 
 **随时可以删。** 禁用插件、删目录，库就回到干净状态。
 
+## 有上限的地方
+
+不是懒，是为了不让一个几万篇的库把界面拖死。下面几条是写死在代码里的硬限制：
+
+| 限制 | 值 | 撞上了会怎样 |
+|---|---|---|
+| 单次扫描的笔记数 | 5000 篇 | 超出的这一轮不索引，数据页会标「已达 5000 篇上限，多余笔记未计入」 |
+| 单篇读取的字节数 | 1.5 MB | 只记文件名和时间，不读正文（词数按 0 记），数据页会显示有几篇是这样 |
+| 目录递归深度 | 8 层 | 更深的一律不进索引 |
+| 单日的编辑会话段 | 400 段 | 只留最近 400 段，更早的不再计入实测时长 |
+| 速记条数 | 500 条 | 只留最近 500 条 |
+| 单条速记长度 | 2000 字符 | 超出截断，换行压成空格（防止一条速记把 `速记.md` 的结构写乱） |
+
+参考量级：413 篇的库冷扫约 250 ms，第二次走缓存约 16 ms。真到 5000 篇，冷扫会明显变长，那时候更该做的是按目录拆分 vault，而不是把上限调高。
+
+另外，历史保留期填 `0`（默认）表示**不裁剪**：`data.json` 会随使用一直长，大约一天一个日度对象加上当天的会话段（已封顶 400 段）。嫌文件大就把保留期设成 365 之类。
+
 ## 我知道它有哪些毛病
 
 老实列出来，省得你以为是 bug：
@@ -330,6 +355,8 @@ CSV 的列是 `date,score,words,notes,links,revisions,focus_sec,interact_sec,qua
 8. **「最厚重的笔记」是个启发式。** 按词数加内链估的，不代表内容价值。想按别的口径排，改 `topNotes` 里的 `weight` 就行。
 9. **示例数据只在空库出现。** 它出现的条件是「索引为空」，所以你要是以前扫到过东西、后来又清空了笔记，它不会再自动跳出来；想再看一眼，得把 `data.json` 移走重启一次。
 10. **分享卡 PNG 靠 canvas 现转。** 桌面和移动端都有 canvas，正常情况下没问题；万一某个环境拿不到，会保留同版 SVG 并提示，不会静默失败。
+11. **超过 5000 篇的部分不索引。** 不是慢慢索引，是这一轮直接不进来——所以数据页的「篇」在超大库里会小于你真实的笔记数，那里会写明被截断了。
+12. **超过 1.5 MB 的单篇只算文件不算内容。** 极端长的逐字稿会这样：计入篇数，但词数按 0、内链按 0，也就是热力图和分数里看不到它。
 
 ## 常见问题
 
@@ -357,9 +384,10 @@ CSV 带 BOM，Excel 双击就开。JSON 是完整结构，想转 Notion 自己�
 ## 想改代码的话
 
 ```bash
-npm test      # 289 项单测，跑的是纯函数和生命周期，用 fake obsidian 模块
-npm run check # node --check 语法检查
-npm run build # 三个文件拷进 dist/，并校验 manifest 与 package 版本一致
+npm test        # 365 项单测，跑的是纯函数和生命周期，用 fake obsidian 模块
+npm run check   # node --check 语法检查
+npm run build   # 三个文件拷进 dist/，并校验 manifest 与 package 版本一致
+npm run package # 再产出 pulsewright-2.0.0.zip 与 Pulsewright-Setup-2.0.0.exe
 ```
 
 改完把 `main.js` / `manifest.json` / `styles.css` 拷进 `.obsidian/plugins/pulsewright/`，Obsidian 里「设置 → 第三方插件 → 重载」就生效。
@@ -381,7 +409,7 @@ CI 在 `.github/workflows/test.yml`，`ubuntu-latest` + Node 20，跑 `node --ch
 
 ## 版本与环境
 
-当前 `1.1.5`。最低 Obsidian `1.6.0`（`manifest.json` 的 `minAppVersion`）。桌面和移动端都能跑。运行时用的是 Electron 内置的 Node，你本机不需要装 Node——只有想跑测试的时候才需要，`>=18`。
+当前 `2.0.0`。最低 Obsidian `1.6.0`（`manifest.json` 的 `minAppVersion`）。桌面和移动端都能跑。运行时用的是 Electron 内置的 Node，你本机不需要装 Node——只有想跑测试的时候才需要，`>=18`。
 
 零运行时依赖，`package.json` 里没有 `dependencies` 这一节。`main.js` 约 191 KB，`styles.css` 约 52 KB。
 
@@ -463,11 +491,11 @@ Focus time comes from two sources, labelled in the day-detail modal: **measured*
 
 ### Zotero
 
-Version 1.1.0 adds a second host: the same core, asked a different question. In Obsidian the question is "has anything I care about gone quiet"; in Zotero it is "I saved this paper months ago — did I actually read it".
+Version 2.0.0 brings the three hosts to the same number. Obsidian searches note bodies, not just titles, and shows a snippet with the hit count; the review page gains a writing-rhythm card built from real edit sessions. Version 1.1.0 added a second host, asking a different question. In Obsidian the question is "has anything I care about gone quiet"; in Zotero it is "I saved this paper months ago — did I actually read it".
 
-Install `pulsewright-1.1.0.xpi` through Tools → Plugins → gear → Install Plugin From File. Then select an item and open the panel from the Tools menu, the item context menu, the toolbar pulse icon, or `Ctrl+Shift+6`.
+Install `pulsewright-2.0.0.xpi` through Tools → Plugins → gear → Install Plugin From File. Then select an item and open the panel from the Tools menu, the item context menu, the toolbar pulse icon, or `Ctrl+Shift+6`.
 
-The panel asks seven things: what this paper says, why I picked it, what in my library is related, is there something better, what questions remain, what to read next, and what my reading trail looks like. Answers are written into that item's own child note (marked `<!-- pulsewright-six -->`), so they travel with your Zotero library instead of living in a second database. `‹ previous / next ›` walks the current item list, so a sorted list becomes a reading route.
+It now opens with a library profile — how many items, how many are readable, what is missing, and which tags and months dominate — so question 1 has a baseline. The panel asks seven things: what this paper says, why I picked it, what in my library is related, is there something better, what questions remain, what to read next, and what my reading trail looks like. Answers are written into that item's own child note (marked `<!-- pulsewright-six -->`), so they travel with your Zotero library instead of living in a second database. `‹ previous / next ›` walks the current item list, so a sorted list becomes a reading route.
 
 It calls Zotero's in-process item API only — no local HTTP server, no outbound requests.
 
@@ -499,19 +527,26 @@ Fourteen options, all in the plugin's own settings tab: the lanes you care about
 - Clipboard use is write-only, in two places: copying the share text and copying an exported report. Nothing is ever read from the clipboard.
 - Vault enumeration is inherent to the feature set — computing per-folder and per-tag breakdowns requires listing the files. Paths never leave the machine.
 
+### Hard limits
+
+Fixed in code, so a huge vault cannot stall the panel: at most 5000 notes per scan (the rest are skipped, and the data tab says so), at most 1.5 MB read per note (larger files are counted as files with 0 words), directory recursion capped at 8 levels, 400 edit sessions per day, 500 memos, and 2000 characters per memo. A 413-note vault scans cold in about 250 ms and warm in about 16 ms. History retention `0` (the default) keeps everything: `data.json` grows by roughly one object per day plus that day's sessions.
+
 ### Known limitations
+
+When a whole folder of old notes is imported at once, the filesystem creation time is usually the copy date. Creation time is therefore resolved in this order: frontmatter `created` → `date` → a date in the file name or path → filesystem creation → modification time.
 
 Measured time needs the plugin running, so edits made while Obsidian is closed can only be estimated. Lunar phases use an average synodic month (`29.53058853` days) rather than an ephemeris. History retention is destructive once you set a non-zero day count. The "heaviest notes" ranking is a heuristic on words and wikilinks. The moon calendar and the hour grid are both approximations of "effort" — they measure output, not thinking.
 
 ### Development
 
 ```bash
-npm test       # 289 unit tests against a fake obsidian module
+npm test       # 365 unit tests against a fake obsidian module
 npm run check  # node --check main.js
 npm run build  # copy the three release files into dist/ and verify the version
+npm run package # additionally emit pulsewright-2.0.0.zip and Pulsewright-Setup-2.0.0.exe
 ```
 
-The plugin is dependency-free: `main.js` is plain JavaScript with no bundler and no runtime packages. `npm run build` only copies `main.js`, `manifest.json` and `styles.css` into `dist/` and checks that the version in `manifest.json` matches `package.json`; it does not transform the code. Tests run against a hand-written fake `obsidian` module injected through `Module._load`, so no Obsidian install is needed.
+The plugin is dependency-free: `main.js` is plain JavaScript with no bundler and no runtime packages. `npm run build` only copies `main.js`, `manifest.json` and `styles.css` into `dist/` and checks that the version in `manifest.json` matches `package.json`; it does not transform the code. `npm run package` builds on top of that, writing the release zip and compiling the Windows installer from `scripts/setup/Installer.cs` with the `csc.exe` that ships with .NET Framework — no .NET SDK, no Inno Setup, no npm packages. Tests run against a hand-written fake `obsidian` module injected through `Module._load`, so no Obsidian install is needed.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md) and [SECURITY.md](SECURITY.md).
 

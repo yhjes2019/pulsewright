@@ -15,7 +15,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  var VERSION = '0.1.0';
+  var VERSION = '2.0.0';
 
   // ---------------------------------------------------------------------
   // Text
@@ -571,6 +571,42 @@
   }
 
   /**
+   * One call for the whole library picture: how many things are in it, what
+   * is missing from them, when they arrived, and what they are about.
+   *
+   * The four halves were already here as separate functions but nothing ever
+   * called them together, so the panel could not show a library-level view.
+   */
+  function libraryProfile(metas, opts) {
+    var o = opts || {};
+    var list = Array.isArray(metas) ? metas : [];
+    var health = itemHealth(list);
+    var timeline = readingTimeline(list);
+    var tags = tagProfile(list, typeof o.tags === 'number' ? o.tags : 8);
+    var months = typeof o.months === 'number' ? o.months : 12;
+    var recent = months > 0 ? timeline.slice(-months) : timeline;
+    var peak = 0;
+    for (var i = 0; i < recent.length; i++) {
+      if (recent[i].count > peak) peak = recent[i].count;
+    }
+    var span = timeline.length ? timeline[0].month + ' → ' + timeline[timeline.length - 1].month : '';
+    return {
+      total: health.total,
+      noDoi: health.noDoi.length,
+      noAbstract: health.noAbstract.length,
+      noAttachment: health.noAttachment.length,
+      duplicates: health.duplicateTitles.length,
+      months: recent,
+      peak: peak,
+      span: span,
+      tags: tags,
+      // "How much of this library is actually ready to read" — a paper with no
+      // PDF cannot be read inside Zotero no matter how good its metadata is.
+      readable: health.total - health.noAttachment.length
+    };
+  }
+
+  /**
    * Question 4 support: how does the current item sit among its neighbours?
    * Counts only — no judgement about which paper is "better".
    */
@@ -623,6 +659,7 @@
     year4: year4,
     whyHints: whyHints,
     compareFacts: compareFacts,
-    alternativeFacts: alternativeFacts
+    alternativeFacts: alternativeFacts,
+    libraryProfile: libraryProfile
   };
 });

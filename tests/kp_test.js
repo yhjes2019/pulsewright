@@ -168,10 +168,13 @@ ok('isSkippedNote 值为空', P.isSkippedNote({ draft: '' }, { excludeFrontmatte
 ok('isSkippedNote 无 fm', P.isSkippedNote(null, { excludeFrontmatter: ['draft'] }) === false);
 
 // ---------- 保留期裁剪 ----------
-const pruned = P.pruneDaily({ '2020-01-01': { score: 1 }, '2026-11-05': { score: 2 } }, 30);
+/* 保留期按「今天往前数」算，所以这里的近期 key 也必须相对今天取，
+   否则跑久了写死的日历日会滑出 30 天窗口、用例假失败。 */
+const recentKey = P.dayKeyOf(Date.now());
+const pruned = P.pruneDaily({ '2020-01-01': { score: 1 }, [recentKey]: { score: 2 } }, 30);
 ok('pruneDaily 0 永久', Object.keys(P.pruneDaily({ '2020-01-01': {} }, 0)).length === 1);
 ok('pruneDaily 裁掉旧数据', !pruned['2020-01-01']);
-ok('pruneDaily 保留新数据', !!pruned['2026-11-05']);
+ok('pruneDaily 保留新数据', !!pruned[recentKey]);
 
 // ---------- 编辑会话 ----------
 const segs = P.mergeSession([], 1000, 300000);
@@ -273,6 +276,49 @@ ok('pickReview 带天数', rev && rev.days >= 100, rev && rev.days);
 ok('pickReview 同日稳定', P.pickReview(mapIdx, revNow, 0).path === P.pickReview(mapIdx, revNow, 0).path);
 ok('pickReview 太新不挑', P.pickReview(mapIdx, 9000, 0) === null);
 ok('pickReview 空索引为空', P.pickReview({}, revNow, 0) === null);
+
+// ---------- 2.0.0 正文检索 ----------
+const sn1 = P.snippetOf('前面填充 '.repeat(30) + '这里出现关键词知网' + ' 后面填充'.repeat(30), '知网');
+ok('snippetOf 命中', sn1 && sn1.hits === 1, sn1 && sn1.hits);
+ok('snippetOf 带省略号', sn1 && sn1.snippet.indexOf('…') === 0, sn1 && sn1.snippet.slice(0, 8));
+ok('snippetOf 含关键词', sn1 && sn1.snippet.indexOf('知网') > 0);
+ok('snippetOf 多次命中计数', P.snippetOf('知网 a 知网 b 知网', '知网').hits === 3, P.snippetOf('知网 a 知网 b 知网', '知网').hits);
+ok('snippetOf 不命中为 null', P.snippetOf('完全无关的内容', '知网') === null);
+ok('snippetOf 空正文为 null', P.snippetOf('', '知网') === null);
+ok('snippetOf 空查询为 null', P.snippetOf('有知网', '') === null);
+
+const bodyIdx = { 'a.md': { body: '这篇讲的是知网检索' }, 'b.md': { body: '毫不相干' } };
+const bodyHit = P.searchNotes(mapIdx, '知网', 10, { bodyIndex: bodyIdx });
+ok('searchNotes 正文命中', bodyHit.length === 1 && bodyHit[0].path === 'a.md', bodyHit.length);
+ok('searchNotes 正文 where', bodyHit[0].where === 'body', bodyHit[0].where);
+ok('searchNotes 正文带片段', bodyHit[0].snippet.indexOf('知网') > 0, bodyHit[0].snippet);
+ok('searchNotes body=false 不搜正文', P.searchNotes(mapIdx, '知网', 10, { body: false, bodyIndex: bodyIdx }).length === 0);
+ok('searchNotes 标题优先于正文', P.searchNotes(mapIdx, 'a', 10, { bodyIndex: bodyIdx })[0].where === 'title');
+ok('searchNotes 无 body 字段不报错', P.searchNotes(mapIdx, '知网', 10).length === 0);
+
+// ---------- 2.0.0 写作节律 ----------
+const rhSessions = {
+  '2026-11-10': [[1000, 1000 + 30 * 60000]],
+  '2026-11-11': [[2000, 2000 + 10 * 60000], [5000, 5000 + 10 * 60000]],
+  '2026-11-12': [[3000, 3000 + 5 * 60000]],
+};
+const rhNow = new Date(2026, 10, 13, 12).getTime();
+const rh1 = P.rhythm(rhSessions, rhNow, { days: 7 });
+ok('rhythm 活跃天数', rh1.activeDays === 3, rh1.activeDays);
+ok('rhythm 会话段数', rh1.totalSessions === 4, rh1.totalSessions);
+ok('rhythm 累计分钟', rh1.totalMinutes === 55, rh1.totalMinutes);
+ok('rhythm 深度日', rh1.deepDays === 0, rh1.deepDays);
+const rhDeep = P.rhythm({ '2026-11-12': [[0, 30 * 60000], [40 * 60000, 70 * 60000]] }, rhNow, { days: 7 });
+ok('rhythm 深度日判定', rhDeep.deepDays === 1, rhDeep.deepDays);
+ok('rhythm 深度日时长', rhDeep.totalMinutes === 60, rhDeep.totalMinutes);
+ok('rhythm 最投入日', rh1.best && rh1.best.key === '2026-11-10', rh1.best && rh1.best.key);
+ok('rhythm 窗口外剔除', P.rhythm(rhSessions, rhNow, { days: 2 }).activeDays === 1, P.rhythm(rhSessions, rhNow, { days: 2 }).activeDays);
+ok('rhythm 空数据', P.rhythm({}, rhNow, {}).activeDays === 0);
+ok('rhythm 单点按 1 分钟', P.rhythm({ '2026-11-12': [[9, 9]] }, rhNow, { days: 7 }).totalMinutes === 1);
+
+const revLead = P.pickReview({ 'a.md': { title: 'A', words: 100, mtime: 1000, body: '这是正文第一句。' } }, revNow, 0, {});
+ok('pickReview 带 lead', revLead && revLead.lead.indexOf('这是正文第一句') >= 0, revLead && revLead.lead);
+ok('pickReview 无 body 时 lead 为空串', revLead && typeof revLead.lead === 'string');
 
 const mapMd = P.mapMarkdown(mapIdx, { staleDays: 90, now: revNow, stamp: '2026-11-07' });
 ok('mapMarkdown 标题', mapMd.indexOf('# 笔记地图 · 2026-11-07') === 0, mapMd.slice(0, 40));
@@ -407,13 +453,15 @@ ok('moonPath 边界 0', !P.moonPath(10, 10, 8, 0).includes('NaN'));
 ok('moonPath 边界 1', !P.moonPath(10, 10, 8, 1).includes('NaN'));
 
 // ---------- SVG ----------
-const heat = P.svgHeatmap({ '2026-11-05': 10 }, { weeks: 53 });
+/* 热力图窗口是「从今天往前 weeks 周」，写死日期同样会滑出去。 */
+const heatKey = P.dayKeyOf(Date.now());
+const heat = P.svgHeatmap({ [heatKey]: 10 }, { weeks: 53 });
 ok('heatmap 有 rect', heat.includes('<rect'));
 ok('heatmap 无 NaN', !heat.includes('NaN'));
 ok('heatmap 有月份标签', heat.includes('1月') || heat.includes('11月'));
 ok('heatmap 用 data-tip 而非原生 title', heat.includes('data-tip=') && !heat.includes('<title>'));
-ok('heatmap 的 data-tip 含日期与数值', heat.includes('data-tip="2026-11-05'));
-const heatDur = P.svgHeatmap({ '2026-11-05': 7200 }, { weeks: 4, format: P.fmtDur });
+ok('heatmap 的 data-tip 含日期与数值', heat.includes('data-tip="' + heatKey));
+const heatDur = P.svgHeatmap({ [heatKey]: 7200 }, { weeks: 4, format: P.fmtDur });
 ok('heatmap 支持自定义格式化', heatDur.includes('2.0 小时'), heatDur.slice(0, 120));
 const strata = P.svgStrata([{ label: '2026-10-01', layers: [10, 2, 3, 1] }, { label: '2026-10-08', layers: [5, 1, 2, 0] }], {});
 ok('strata 有 path', strata.includes('<path'));
@@ -437,6 +485,18 @@ ok('fmtInt 千分位', P.fmtInt(12345) === '12,345', P.fmtInt(12345));
 ok('fmtDur 秒', P.fmtDur(30) === '30 秒');
 ok('fmtDur 分钟', P.fmtDur(600) === '10 分钟');
 ok('fmtDur 小时', P.fmtDur(7200) === '2.0 小时');
+
+// ---------- 路径日期 ----------
+ok('dateFromPath 短横线', P.dateFromPath('每日/2026-11-20.md') === new Date(2026, 10, 20).getTime());
+ok('dateFromPath 点号', P.dateFromPath('06_日志/2026.07.24 复盘.md') === new Date(2026, 6, 24).getTime());
+ok('dateFromPath 中文', P.dateFromPath('日记/2026年3月8日.md') === new Date(2026, 2, 8).getTime());
+ok('dateFromPath 紧凑', P.dateFromPath('归档/20261120.md') === new Date(2026, 10, 20).getTime());
+ok('dateFromPath 无日期返回 0', P.dateFromPath('03_概念/知识管理.md') === 0, String(P.dateFromPath('03_概念/知识管理.md')));
+ok('dateFromPath 非法日期返回 0', P.dateFromPath('怪/2026-02-31.md') === 0);
+ok('dateFromPath 超长数字串不误判', P.dateFromPath('x/20261120001.md') === 0, String(P.dateFromPath('x/20261120001.md')));
+ok('dateFromPath 早于 1990 不算', P.dateFromPath('老/1899-01-01.md') === 0);
+const dpNote = P.collectNote('05_日记/2026-11-20.md', '今天写了十来个字的正文。', { ctime: new Date(2026, 11, 1).getTime(), mtime: new Date(2026, 11, 1).getTime(), size: 90 }, {});
+ok('collectNote 用路径日期而非 ctime', P.dayKeyOf(dpNote.createdMs) === '2026-11-20', P.dayKeyOf(dpNote.createdMs));
 
 // ---------- 插件生命周期 ----------
 (async () => {
@@ -468,6 +528,42 @@ ok('fmtDur 小时', P.fmtDur(7200) === '2.0 小时');
   ok('rescan 有文件后 daily', Object.keys(plugin.data.daily).length === 1, Object.keys(plugin.data.daily).join(','));
   ok('rescan 历史日不算 live', plugin.data.daily['2026-10-01'].live === false);
   ok('rescan noteCache', Object.keys(plugin.data.noteCache).length === 1);
+
+  // ---------- 排除目录的写法容错 ----------
+  const keepEx = plugin.settings.excludedFolders;
+  const keepFolder = plugin.settings.dataFolder;
+  plugin.settings.dataFolder = 'Pulse';
+  plugin.settings.excludedFolders = ['05_系统/', '/06_归档', '07_临时\\'];
+  ok('isExcluded 尾斜杠目录命中', plugin.isExcluded('05_系统/关系记录.md') === true);
+  ok('isExcluded 首斜杠目录命中', plugin.isExcluded('06_归档/旧.md') === true);
+  ok('isExcluded 反斜杠目录命中', plugin.isExcluded('07_临时/草稿.md') === true);
+  ok('isExcluded 同名前缀不误杀', plugin.isExcluded('05_系统备份/x.md') === false);
+  ok('isExcluded 数据目录命中', plugin.isExcluded('Pulse/导出.csv') === true);
+  plugin.settings.excludedFolders = keepEx;
+  plugin.settings.dataFolder = keepFolder;
+
+  // ---------- 扫描上限：单篇字节 / 文件数 ----------
+  let bigRead = 0;
+  plugin.app.vault.getMarkdownFiles = () => [
+    { path: '01_收件箱/巨型逐字稿.md', basename: '巨型逐字稿', stat: { ctime: new Date(2026, 9, 2).getTime(), mtime: new Date(2026, 9, 2).getTime(), size: 9 * 1024 * 1024 } },
+  ];
+  plugin.app.vault.cachedRead = async () => { bigRead += 1; return '正文'; };
+  await plugin.rescan(true);
+  const bigEntry = plugin.data.noteCache['01_收件箱/巨型逐字稿.md'];
+  ok('超大单篇标记 tooBig', !!bigEntry && bigEntry.tooBig === true, JSON.stringify(bigEntry));
+  ok('超大单篇不读正文', bigRead === 0, String(bigRead));
+  ok('超大单篇不计入 daily 词数', !plugin.data.daily['2026-10-02'] || plugin.data.daily['2026-10-02'].words === 0, JSON.stringify(plugin.data.daily['2026-10-02']));
+
+  // 文件数上限：5001 个文件应被截到 5000 并回报 truncated
+  const many = [];
+  for (let i = 0; i < 5001; i += 1) {
+    many.push({ path: '03_概念/N' + i + '.md', basename: 'N' + i, stat: { ctime: new Date(2026, 9, 3).getTime(), mtime: new Date(2026, 9, 3).getTime(), size: 40 } });
+  }
+  plugin.app.vault.getMarkdownFiles = () => many;
+  plugin.app.vault.cachedRead = async () => '十个词左右的正文内容用来凑字数。';
+  const capRes = await plugin.rescan(true);
+  ok('文件数上限截断标记', !!capRes && capRes.truncated === true, JSON.stringify(capRes));
+  ok('文件数上限只索引 5000 篇', Object.keys(plugin.data.noteCache).length === 5000, String(Object.keys(plugin.data.noteCache).length));
 
   // 导出
   ok('csvText 表头', plugin.csvText().includes('date,score,words'));

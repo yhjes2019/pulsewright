@@ -17,6 +17,13 @@ const DAY_MS = 86400000;
 const SYNODIC = 29.530588853;
 const NEW_MOON_REF = Date.UTC(2000, 0, 6, 18, 14);
 const MAX_TOUCHED = 60;
+/* 一天的编辑会话段上限：长时间开着 vault（保留期设为不裁剪时）也不会无限增长。 */
+const MAX_SESSIONS_PER_DAY = 400;
+/* 扫描上限：超大库/超大单篇不应该把界面拖死。
+ * 超出文件数上限的文件不参与统计（面板会显示被截断的数量）；
+ * 超出单篇字节上限的笔记只记元数据，不读正文。 */
+const MAX_SCAN_FILES = 5000;
+const MAX_FILE_BYTES = 1536 * 1024;
 
 const SETTINGS_VERSION = 2;
 
@@ -108,6 +115,25 @@ function parseDateStr(s) {
   if (!m) return 0;
   const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), 0, 0);
   return isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
+/* 文件名/路径里带的日期：2026-11-20 / 2026.11.20 / 2026年11月20日 / 20261120。
+ * 整库导入时 ctime 全等于复制那一天，只靠 frontmatter 与 ctime 会把几百篇的词数
+ * 全堆到同一天；路径里的日期才是作者写作的时间线索。
+ * 年月日必须能往返（2026-02-31 之类直接判无效）。 */
+function dateFromPath(relPath) {
+  if (!relPath) return 0;
+  const p = String(relPath);
+  const m = /(^|[^0-9])([0-9]{4})[-._年]([0-9]{1,2})[-._月]([0-9]{1,2})(?![0-9])/.exec(p)
+    || /(^|[^0-9])([0-9]{4})([0-9]{2})([0-9]{2})(?![0-9])/.exec(p);
+  if (!m) return 0;
+  const y = +m[2];
+  const mo = +m[3];
+  const d = +m[4];
+  if (y < 1990 || y > 2099 || mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return 0;
+  return dt.getTime();
 }
 
 function parseFrontmatter(text) {
@@ -286,7 +312,7 @@ function collectNote(path, text, stat, settings) {
   const wordsRaw = countWords(body);
   const words = Math.min(wordsRaw, maxWords);
   const links = countLinks(body);
-  const createdMs = parseDateStr(fm.created) || parseDateStr(fm.date) || (stat && stat.ctime) || (stat && stat.mtime) || Date.now();
+  const createdMs = parseDateStr(fm.created) || parseDateStr(fm.date) || dateFromPath(path) || (stat && stat.ctime) || (stat && stat.mtime) || Date.now();
   const mtimeMs = (stat && stat.mtime) || createdMs;
   return {
     path: path,
@@ -299,7 +325,8 @@ function collectNote(path, text, stat, settings) {
     mtimeMs: mtimeMs,
     bytes: (stat && stat.size) || 0,
     tags: parseTags(fm),
-    linkTargets: linkTargetsOf(body)
+    linkTargets: linkTargetsOf(body),
+    body: body
   };
 }
 
@@ -311,7 +338,8 @@ function buildDaily(notes, settings) {
     noteIndex[n.path] = {
       created: n.createdMs, mtime: n.mtimeMs, words: n.wordsRaw,
       links: n.links, bytes: n.bytes, title: n.title,
-      tags: n.tags || [], linkTargets: n.linkTargets || []
+      tags: n.tags || [], linkTargets: n.linkTargets || [],
+      body: n.body || ''
     };
     const ck = dayKeyOf(n.createdMs);
     const mk = dayKeyOf(n.mtimeMs);
@@ -610,8 +638,34 @@ function staleNotes(noteIndex, nowMs, staleDays) {
 }
 
 /* 搜索：按标题与路径做子串匹配，标题完全命中的排最前。 */
-function searchNotes(noteIndex, query, limit) {
+function snippetOf(body, query, width) {
+  const w = Math.max(20, Math.min(120, width || 46));
+  const text = String(body || '').replace(/\s+/g, ' ');
+  const q = String(query || '').toLowerCase();
+  if (!text || !q) return null;
+  const low = text.toLowerCase();
+  const at = low.indexOf(q);
+  if (at < 0) return null;
+  let hits = 0;
+  let from = 0;
+  while (hits < 200) {
+    const i = low.indexOf(q, from);
+    if (i < 0) break;
+    hits += 1;
+    from = i + q.length;
+  }
+  const start = Math.max(0, at - w);
+  const end = Math.min(text.length, at + q.length + w);
+  let out = text.slice(start, end).trim();
+  if (start > 0) out = '…' + out;
+  if (end < text.length) out = out + '…';
+  return { snippet: out, hits: hits, at: at };
+}
+
+function searchNotes(noteIndex, query, limit, opts) {
   const idx = noteIndex || {};
+  const o = opts || {};
+  const bodyIdx = o.bodyIndex || {};
   const q = String(query === undefined || query === null ? '' : query).trim().toLowerCase();
   const max = Math.max(1, limit || 20);
   if (!q) return [];
@@ -619,22 +673,94 @@ function searchNotes(noteIndex, query, limit) {
   for (const path of Object.keys(idx)) {
     const n = idx[path] || {};
     const title = String(n.title || path.split('/').pop());
-    if ((title + ' ' + path).toLowerCase().indexOf(q) < 0) continue;
     const tl = title.toLowerCase();
-    let rank = 3;
-    if (tl === q) rank = 0;
-    else if (tl.indexOf(q) === 0) rank = 1;
-    else if (tl.indexOf(q) >= 0) rank = 2;
-    out.push({ path: path, title: title, words: n.words || 0, links: n.links || 0, mtime: n.mtime || 0, rank: rank });
+    const pl = path.toLowerCase();
+    const tags = (n.tags || []).map(function (x) { return String(x).toLowerCase(); });
+    let rank = 0;
+    let where = '';
+    if (tl === q) { rank = 4; where = 'title'; }
+    else if (tl.indexOf(q) === 0) { rank = 3; where = 'title'; }
+    else if (tl.indexOf(q) >= 0) { rank = 2; where = 'title'; }
+    else if (tags.some(function (x) { return x.indexOf(q) >= 0; })) { rank = 1.6; where = 'tag'; }
+    else if (pl.indexOf(q) >= 0) { rank = 1.4; where = 'path'; }
+    let snippet = '';
+    let hits = 0;
+    if (!rank && o.body !== false) {
+      const body = n.body !== undefined && n.body !== null
+        ? n.body
+        : ((bodyIdx[path] && bodyIdx[path].body) || '');
+      const r = snippetOf(body, q);
+      if (r) {
+        hits = r.hits;
+        snippet = r.snippet;
+        rank = 1 + Math.min(hits, 9) * 0.04;
+        where = 'body';
+      }
+    }
+    if (!rank) continue;
+    out.push({
+      path: path, title: title, words: n.words || 0, links: n.links || 0,
+      mtime: n.mtime || 0, rank: rank, where: where, hits: hits, snippet: snippet
+    });
   }
   out.sort(function (a, b) { return (a.rank - b.rank) || (b.words - a.words) || (b.mtime - a.mtime); });
   return out.slice(0, max);
 }
 
-/* 今日回顾：从「写了不少、但很久没碰」的笔记里挑一篇。
- * 用 seed（通常传当天序号）取模，同一天稳定、隔天换一篇。 */
-function pickReview(noteIndex, nowMs, seed) {
+/* 写作节律：按真实编辑会话（data.sessions）聚合每天几段、几分钟、算不算深度日。
+   会话在写入时已用 sessionGapMin 合并过，这里只做聚合，不重复合并。 */
+function rhythm(sessions, nowMs, opts) {
+  const o = opts || {};
+  const winDays = Math.max(1, Math.min(365, o.days || 30));
+  const now = nowMs || Date.now();
+  const startKey = dayKeyOf(addDays(startOfDay(new Date(now)), -(winDays - 1)).getTime());
+  const src = sessions || {};
+  const rows = [];
+  let totalSessions = 0;
+  let totalMinutes = 0;
+  let activeDays = 0;
+  let deepDays = 0;
+  let best = null;
+  const keys = Object.keys(src).sort();
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k < startKey) continue;
+    const list = src[k] || [];
+    if (!list.length) continue;
+    let minutes = 0;
+    for (let j = 0; j < list.length; j++) {
+      const seg = list[j];
+      if (!seg || seg.length < 2) continue;
+      const a = Number(seg[0]);
+      const b = Number(seg[1]);
+      if (!isFinite(a) || !isFinite(b)) continue;
+      minutes += Math.max(1, Math.round((b - a) / 60000));
+    }
+    const segs = list.length;
+    rows.push({ key: k, sessions: segs, minutes: minutes });
+    totalSessions += segs;
+    totalMinutes += minutes;
+    activeDays += 1;
+    if (segs >= 2 && minutes >= 45) deepDays += 1;
+    if (!best || minutes > best.minutes) best = { key: k, minutes: minutes, sessions: segs };
+  }
+  return {
+    windowDays: winDays,
+    days: rows,
+    activeDays: activeDays,
+    totalSessions: totalSessions,
+    totalMinutes: totalMinutes,
+    deepDays: deepDays,
+    avgSessions: activeDays ? Math.round((totalSessions / activeDays) * 10) / 10 : 0,
+    avgMinutes: activeDays ? Math.round(totalMinutes / activeDays) : 0,
+    best: best
+  };
+}
+
+function pickReview(noteIndex, nowMs, seed, opts) {
   const idx = noteIndex || {};
+  const o = opts || {};
+  const bodyIdx = o.bodyIndex || {};
   const now = nowMs || Date.now();
   const cut = now - 30 * DAY_MS;
   const pool = [];
@@ -644,12 +770,15 @@ function pickReview(noteIndex, nowMs, seed) {
     const mtime = n.mtime || 0;
     if (words < 50) continue;
     if (!mtime || mtime > cut) continue;
+    const body = n.body !== undefined && n.body !== null
+      ? n.body
+      : ((bodyIdx[path] && bodyIdx[path].body) || '');
     pool.push({
       path: path,
       title: n.title || path.split('/').pop().replace(/\.md$/i, ''),
-      words: words,
-      mtime: mtime,
-      days: Math.floor((now - mtime) / DAY_MS)
+      words: words, mtime: mtime,
+      days: Math.floor((now - mtime) / DAY_MS),
+      lead: body ? echoLead(body, 120) : ''
     });
   }
   if (!pool.length) return null;
@@ -1948,6 +2077,7 @@ const PURE = {
   startOfWeek: startOfWeek,
   parseKey: parseKey,
   parseDateStr: parseDateStr,
+  dateFromPath: dateFromPath,
   parseFrontmatter: parseFrontmatter,
   countWords: countWords,
   countLinks: countLinks,
@@ -1962,6 +2092,8 @@ const PURE = {
   applySessions: applySessions,
   finalizeDaily: finalizeDaily,
   collectNote: collectNote,
+  snippetOf: snippetOf,
+  rhythm: rhythm,
   buildDaily: buildDaily,
   rangeWindow: rangeWindow,
   daysInWindow: daysInWindow,
@@ -2132,7 +2264,26 @@ class PulseView extends ItemView {
     this.render();
   }
 
-  async onClose() { }
+  async onClose() {
+    /* 面板关掉之后，入场动画的一次性定时器和搜索合并的 rAF 可能还在队列里，
+       它们会去摸已经摘掉的 DOM。这里统一收掉，别让关窗后再跑一轮渲染。 */
+    try {
+      if (this._bootTimer) {
+        window.clearTimeout(this._bootTimer);
+        this._bootTimer = 0;
+      }
+      if (this._memoRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this._memoRaf);
+        this._memoRaf = 0;
+      }
+      if (this._mapRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this._mapRaf);
+        this._mapRaf = 0;
+      }
+    } catch (e) {
+      /* 关窗阶段不因为清理失败再抛错 */
+    }
+  }
 
   /* 数据指纹：refresh 被高频调用（每次保存、每次扫描完），
    * 内容没变就直接跳过整棵 DOM 重建，避免无谓重排。 */
@@ -2651,7 +2802,9 @@ class PulseView extends ItemView {
     const lead = card.querySelector('[data-lead]');
     const vault = self.app && self.app.vault;
     const file = vault ? vault.getAbstractFileByPath(path) : null;
-    if (lead && file) {
+    /* 预览要读正文，超大单篇（整本逐字稿）直接跳过，不要为了 60 个字把几百 MB 读进内存。 */
+    const tooBigToPeek = !!(file && file.stat && file.stat.size > MAX_FILE_BYTES);
+    if (lead && file && !tooBigToPeek) {
       Promise.resolve(vault.cachedRead(file)).then(function (t) {
         const one = echoLead(t, 60);
         if (one) lead.textContent = '「' + one + '」';
@@ -2885,6 +3038,7 @@ class PulseView extends ItemView {
       try {
         const f = vault.getAbstractFileByPath(p.path);
         if (!f) return;
+        if (f.stat && f.stat.size > MAX_FILE_BYTES) return;
         Promise.resolve(vault.cachedRead(f)).then(function (text) {
           const lead = echoLead(text, 56);
           if (lead) slot.textContent = lead;
@@ -3198,7 +3352,27 @@ class PulseView extends ItemView {
     const trendText = cmp.delta === 0
       ? '与上周持平'
       : (cmp.delta > 0 ? '比上周多 ' + fmtInt(cmp.delta) + ' 分' : '比上周少 ' + fmtInt(-cmp.delta) + ' 分');
+    const rh = rhythm(this.plugin.data.sessions || {}, Date.now(), { days: 30 });
+    const rhBars = rh.days.slice(-21).map(function (d) {
+      const h = Math.max(3, Math.round(Math.min(1, d.minutes / 90) * 34));
+      return '<i style="height:' + h + 'px" data-tip="' + escapeHtml(d.key + ' · ' + d.minutes + ' 分钟 · ' + d.sessions + ' 段') + '"'
+        + (d.sessions >= 2 ? ' class="is-deep"' : '') + '></i>';
+    }).join('');
+    const rhBest = rh.best
+      ? rh.best.key + ' · ' + rh.best.minutes + ' 分钟 · ' + rh.best.sessions + ' 段'
+      : '—';
     body.innerHTML = ''
+      + '<section class="kp-card kp-rhythm">'
+      + '  <h3>写作节律 <em>近 30 天 · 按真实编辑会话</em></h3>'
+      + '  <div class="kp-compare-grid">'
+      + '    <div><span>写作天数</span><b>' + rh.activeDays + '</b><em>共 ' + rh.windowDays + ' 天</em></div>'
+      + '    <div><span>会话段数</span><b>' + fmtInt(rh.totalSessions) + '</b><em>日均 ' + rh.avgSessions + ' 段</em></div>'
+      + '    <div><span>累计分钟</span><b>' + fmtInt(rh.totalMinutes) + '</b><em>日均 ' + rh.avgMinutes + ' 分</em></div>'
+      + '    <div><span>深度日</span><b>' + rh.deepDays + '</b><em>≥2 段且 ≥45 分</em></div>'
+      + '  </div>'
+      + (rhBars ? '  <div class="kp-rhythm-bars">' + rhBars + '</div>' : '  <p class="kp-hint">还没有记录到编辑会话，写几分钟再回来。</p>')
+      + '  <p class="kp-hint">最投入的一天：' + escapeHtml(rhBest) + '</p>'
+      + '</section>'
       + '<section class="kp-section kp-chips">'
       + '  <div class="kp-chiprow">'
       + '    <button class="kp-chip" data-week="-1">‹ 上一周</button>'
@@ -3387,6 +3561,7 @@ class PulseView extends ItemView {
 
   renderMap(body) {
     const idx = this.plugin.data.noteCache || {};
+    const bodyIdx = this.plugin._noteIndex || {};
     const paths = Object.keys(idx);
     const q = (this.mapQuery || '').trim();
     const tag = this.mapTag || '';
@@ -3399,11 +3574,18 @@ class PulseView extends ItemView {
     }
 
     /* 搜索区：先出结果，空查询时不出列表。 */
-    const hits = q ? searchNotes(idx, q, 30) : [];
+    const hits = q ? searchNotes(idx, q, 30, { bodyIndex: bodyIdx }) : [];
     const hitRows = hits.map(function (n) {
-      return '<li class="kp-rank-item">'
+      const tail = n.where === 'body'
+        ? fmtInt(n.hits) + ' 处命中'
+        : (fmtInt(n.words) + ' 词 · ' + fmtInt(n.links) + ' 链');
+      const snip = n.snippet
+        ? '<span class="kp-rank-snip">' + escapeHtml(n.snippet) + '</span>'
+        : '';
+      return '<li class="kp-rank-item' + (snip ? ' has-snip' : '') + '">'
         + '<a class="kp-rank-title" data-note="' + escapeHtml(n.path) + '" href="#">' + escapeHtml(n.title) + '</a>'
-        + '<span class="kp-rank-num">' + fmtInt(n.words) + ' 词 · ' + fmtInt(n.links) + ' 链</span>'
+        + '<span class="kp-rank-num' + (n.where === 'body' ? ' is-body' : '') + '">' + tail + '</span>'
+        + snip
         + '</li>';
     }).join('');
 
@@ -3599,13 +3781,17 @@ class PulseView extends ItemView {
     const w = (this.plugin.settings && this.plugin.settings.weights) || WEIGHTS;
     const scanMs = typeof d.lastScanMs === 'number' ? d.lastScanMs : null;
     const scanRead = typeof d.lastScanRead === 'number' ? d.lastScanRead : null;
+    const scanCut = !!d.lastScanTruncated;
+    const tooBig = Object.keys(d.noteCache || {}).filter(function (k) { return d.noteCache[k] && d.noteCache[k].tooBig; }).length;
     const scanCost = scanMs === null ? '—' : (scanMs < 1000 ? scanMs + ' 毫秒' : (scanMs / 1000).toFixed(1) + ' 秒');
     const dailyAll = d.daily || {};
     let scoreAll = 0;
     for (const k in dailyAll) scoreAll += dailyAll[k].score || 0;
     const scanSub = scanRead === null
       ? '还没跑过完整扫描'
-      : ('本次读取 ' + fmtInt(scanRead) + ' 篇 · 其余命中缓存');
+      : ('本次读取 ' + fmtInt(scanRead) + ' 篇 · 其余命中缓存'
+        + (scanCut ? ' · 已达 ' + fmtInt(MAX_SCAN_FILES) + ' 篇上限，多余笔记未计入' : '')
+        + (tooBig ? ' · ' + fmtInt(tooBig) + ' 篇超过 1.5MB 未读正文' : ''));
     body.innerHTML = ''
       + '<section class="kp-kpis">'
       + this.kpi('累计贡献分', fmtInt(scoreAll), '全部历史 · 首页已不显示', 'big')
@@ -4218,12 +4404,20 @@ class PulsewrightPlugin extends Plugin {
   /* ---- 扫描 ---- */
 
   isExcluded(path) {
-    const dataFolder = (this.settings.dataFolder || 'Pulse').replace(/\/+$/, '');
-    if (path === dataFolder || path.indexOf(dataFolder + '/') === 0) return true;
+    /* 设置页里粘进来的目录可能带首尾斜杠、也可能用反斜杠（Windows 路径），
+     * 统一成 'a/b' 形式再比，否则 '05_系统/' 会变成 '05_系统//' 永远匹配不到。 */
+    const norm = function (p) {
+      return String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/+/, '');
+    };
+    const target = norm(path);
+    const dataFolder = norm(this.settings.dataFolder || 'Pulse');
+    if (!dataFolder) return false;
+    if (target === dataFolder || target.indexOf(dataFolder + '/') === 0) return true;
     const ex = this.settings.excludedFolders || [];
     for (const pre of ex) {
-      if (!pre) continue;
-      if (path === pre || path.indexOf(pre + '/') === 0) return true;
+      const one = norm(pre);
+      if (!one) continue;
+      if (target === one || target.indexOf(one + '/') === 0) return true;
     }
     return false;
   }
@@ -4246,8 +4440,12 @@ class PulsewrightPlugin extends Plugin {
         /* 第一遍只比对 mtime：没变的直接吃缓存，把真正要读的文件挑出来。
          * 这样「改一个设置」「改一篇笔记」都只读那一篇，不再全库重读。 */
         const pending = [];
+        const truncated = files.length > MAX_SCAN_FILES;
+        let seen = 0;
         for (const f of files) {
           if (self.isExcluded(f.path)) continue;
+          seen += 1;
+          if (seen > MAX_SCAN_FILES) break;
           const stat = { ctime: f.stat.ctime, mtime: f.stat.mtime, size: f.stat.size };
           const cached = cache[f.path];
           /* 旧版缓存没有 tags / linkTargets，碰到就重读一次补上，之后照常走缓存。 */
@@ -4258,6 +4456,19 @@ class PulsewrightPlugin extends Plugin {
               words: cached.words, links: cached.links,
               createdMs: cached.created, mtimeMs: cached.mtime, bytes: stat.size,
               tags: cached.tags || [], linkTargets: cached.linkTargets || []
+            });
+            continue;
+          }
+          if (stat.size > MAX_FILE_BYTES) {
+            /* 超大单篇（常见于整本逐字稿）：只记元数据、不读正文，
+             * 否则 cachedRead 会把它整个读进内存。 */
+            nextCache[f.path] = {
+              mtime: stat.mtime, created: stat.ctime, wordsRaw: 0, words: 0, links: 0,
+              bytes: stat.size, title: f.basename, tags: [], linkTargets: [], tooBig: true
+            };
+            notes.push({
+              path: f.path, title: f.basename, fm: {}, wordsRaw: 0, words: 0, links: 0,
+              createdMs: stat.ctime, mtimeMs: stat.mtime, bytes: stat.size, tags: [], linkTargets: []
             });
             continue;
           }
@@ -4275,6 +4486,15 @@ class PulsewrightPlugin extends Plugin {
             const text = texts[j];
             if (text === null || text === undefined) continue;
             const it = slice[j];
+            if (it.stat.size > MAX_FILE_BYTES) {
+              /* 超大单篇（多为整本逐字稿）：只记元数据，不读正文，避免一次读进几百 MB。 */
+              nextCache[it.file.path] = {
+                mtime: it.stat.mtime, created: it.stat.ctime, wordsRaw: 0,
+                words: 0, links: 0, bytes: it.stat.size, title: it.file.basename,
+                tags: [], linkTargets: [], tooBig: true
+              };
+              continue;
+            }
             readCount += 1;
             const n = collectNote(it.file.path, text, it.stat, self.settings);
             n.title = it.file.basename;
@@ -4307,10 +4527,13 @@ class PulsewrightPlugin extends Plugin {
         const kept = pruneDaily(built.daily, self.settings.retentionDays);
         self.data.daily = kept;
         self.data.sessions = pruneDaily(self.data.sessions || {}, self.settings.retentionDays);
-        self.data.noteCache = nextCache;
+        /* 正文只进内存索引：noteCache 会整份写进 data.json，塞正文会把库文件撑到几 MB。 */
+    self._noteIndex = built.noteIndex;
+    self.data.noteCache = nextCache;
         self.data.lastScan = Date.now();
         self.data.lastScanMs = self.data.lastScan - startedAt;
         self.data.lastScanRead = readCount;
+        self.data.lastScanTruncated = truncated;
         /* 十五分钟一次的定时扫描绝大多数时候什么都没变，而索引本身可能有好几 MB。
          * 一个文件都没重读、设置也没动，算出来的结果就和上一次逐位相同，
          * 这时再写一遍盘纯属自找磁盘 IO。 */
@@ -4320,7 +4543,7 @@ class PulsewrightPlugin extends Plugin {
         if (!quietScan) await self.persist();
         self.refreshViews();
         self.updateStatus();
-        return { notes: notes.length, read: readCount, ms: self.data.lastScanMs, pruned: Object.keys(built.daily).length - Object.keys(kept).length };
+        return { notes: notes.length, read: readCount, ms: self.data.lastScanMs, truncated: truncated, pruned: Object.keys(built.daily).length - Object.keys(kept).length };
       } catch (err) {
         console.error('[pulsewright] scan failed', err);
         new Notice('Pulsewright 扫描失败：' + (err && err.message ? err.message : err));
@@ -4338,7 +4561,8 @@ class PulsewrightPlugin extends Plugin {
       const k = dayKeyOf(now);
       const gapMs = (Number(this.settings.sessionGapMin) || 5) * 60000;
       this.data.sessions = this.data.sessions || {};
-      this.data.sessions[k] = mergeSession(this.data.sessions[k], now, gapMs);
+      const merged = mergeSession(this.data.sessions[k], now, gapMs);
+      this.data.sessions[k] = merged.length > MAX_SESSIONS_PER_DAY ? merged.slice(-MAX_SESSIONS_PER_DAY) : merged;
     }.bind(this);
     const debounced = function () {
       this.data.liveDays = this.data.liveDays || {};
@@ -4420,7 +4644,9 @@ class PulsewrightPlugin extends Plugin {
 
   async writeVaultFile(relPath, content) {
     const folder = this.settings.dataFolder || 'Pulse';
-    const full = normalizePath(folder + '/' + relPath);
+    // relPath 来自导出/分享：丢掉 .. 段，防止写到库目录之外
+    const safeRel = String(relPath == null ? '' : relPath).split(/[\\/]+/).filter(function (seg) { return seg && seg !== '..' && seg !== '.'; }).join('/');
+    const full = normalizePath(folder + '/' + safeRel);
     const dir = full.split('/').slice(0, -1).join('/');
     if (dir) await this.ensureFolder(dir);
     await this.app.vault.adapter.write(full, content);
@@ -4431,7 +4657,14 @@ class PulsewrightPlugin extends Plugin {
 
   async addMemo(text) {
     const now = new Date();
-    const memo = { ts: dayKeyOf(now.getTime()) + ' ' + pad2(now.getHours()) + ':' + pad2(now.getMinutes()), text: text };
+    // 速记会追加进 速记.md：换行与行首结构符压平，避免一条速记变成笔记结构或假 frontmatter
+    const clean = String(text == null ? '' : text)
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/^[\s#>*\-]+/, '')
+      .slice(0, 2000)
+      .trim();
+    if (!clean) return;
+    const memo = { ts: dayKeyOf(now.getTime()) + ' ' + pad2(now.getHours()) + ':' + pad2(now.getMinutes()), text: clean };
     this.data.memos.push(memo);
     if (this.data.memos.length > 500) this.data.memos = this.data.memos.slice(-500);
     await this.persist();
@@ -4442,7 +4675,7 @@ class PulsewrightPlugin extends Plugin {
       await this.ensureFolder(folder);
       await this.app.vault.adapter.write(path, '---\nid: 速记\nname: 速记\ntype: system\ncreated: ' + dayKeyOf(now.getTime()) + '\n---\n\n# 速记\n\n');
     }
-    await this.app.vault.adapter.append(path, '- ' + memo.ts + ' ' + text + '\n');
+    await this.app.vault.adapter.append(path, '- ' + memo.ts + ' ' + clean + '\n');
     new Notice('速记已保存');
   }
 
@@ -4601,7 +4834,9 @@ class PulsewrightPlugin extends Plugin {
 
   async writeVaultBinary(relPath, bytes) {
     const folder = this.settings.dataFolder || 'Pulse';
-    const full = normalizePath(folder + '/' + relPath);
+    // relPath 来自导出/分享：丢掉 .. 段，防止写到库目录之外
+    const safeRel = String(relPath == null ? '' : relPath).split(/[\\/]+/).filter(function (seg) { return seg && seg !== '..' && seg !== '.'; }).join('/');
+    const full = normalizePath(folder + '/' + safeRel);
     const dir = full.split('/').slice(0, -1).join('/');
     if (dir) await this.ensureFolder(dir);
     await this.app.vault.adapter.writeBinary(full, bytes.buffer ? bytes.buffer : bytes);

@@ -114,6 +114,11 @@ var PulsewrightSix = (function () {
     '.pw-reason:hover{background:color-mix(in srgb,#7c9cff 20%,transparent);opacity:1;}',
     '.pw-prog{height:3px;border-radius:2px;background:color-mix(in srgb,currentColor 12%,transparent);margin-top:7px;overflow:hidden;}',
     '.pw-prog>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#7c9cff,#4ecdc4);transition:width .32s cubic-bezier(.2,.8,.2,1);}',
+    '.pw-prog-n{font-size:10.5px;opacity:.62;min-width:26px;text-align:right;font-variant-numeric:tabular-nums;}',
+    '.pw-lib{margin-top:2px;}',
+    '.pw-lib-cap{display:flex;align-items:baseline;gap:6px;font-size:10.5px;color:var(--fill-secondary,#8a8a8a);margin-top:9px;}',
+    '.pw-lib-cap b{font-weight:600;color:inherit;}',
+    '.pw-hist i.pw-peak{opacity:1;box-shadow:0 0 0 1px rgba(124,156,255,.55);}',
     '.pw-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed color-mix(in srgb,currentColor 14%,transparent);}',
     '.pw-empty-cta{margin-top:10px;}',
     '@supports not (backdrop-filter: blur(1px)){.pw-panel-card{background:var(--material-background,#fff);}}',
@@ -176,7 +181,11 @@ var PulsewrightSix = (function () {
                themeColor(win, '--fill-primary', null) || [38, 39, 43];
     // A dark-on-dark theme needs a lighter plate than the theme colour to read
     // as a panel, so the tint leans on the window background when it exists.
-    var plate = themeColor(win, '--background-primary', base) === base ? base : base;
+    // A theme whose window background differs from its material colour is
+    // translucent (acrylic themes): the panel then needs the lighter of the
+    // two to stay readable over the desktop.
+    var winBg = themeColor(win, '--background-primary', null);
+    var plate = winBg && winBg.join() !== base.join() ? winBg : base;
     var alpha = key === 'glass' ? 0.88 : 0.74;
     var blur = key === 'glass' ? 'blur(22px) saturate(165%)' : 'blur(34px) saturate(200%)';
 
@@ -202,6 +211,46 @@ var PulsewrightSix = (function () {
       if (on) nodes[k].classList.add('on');
       else nodes[k].classList.remove('on');
     }
+  }
+
+  // The bar under the title says how far through the seven questions this
+  // item is. It is derived, never stored: two answers live in the child note,
+  // the rest come from the item itself, so there is nothing to keep in sync.
+  function progressOf(item, pool) {
+    var six = readSixNote(item);
+    var meta = metaOf(item);
+    var annInfo = collectAnnotations(item);
+    var ann = core.annotationProfile(annInfo.anns, annInfo.pages);
+    var hasWhy = !!(six && String(six.data.why || '').trim());
+    var hasQ = !!(six && String(six.data.questions || '').trim());
+    var related = 0;
+    try {
+      related = core.similarItems((pool && pool.docs) || [], item.id, 1).length;
+    } catch (e) { related = 0; }
+    var steps = [
+      !!meta.title,
+      hasWhy,
+      related > 0,
+      related > 0,
+      hasQ,
+      related > 0,
+      ann.total > 0
+    ];
+    var done = 0;
+    for (var i = 0; i < steps.length; i++) if (steps[i]) done++;
+    return { done: done, total: steps.length, hasWhy: hasWhy, hasQ: hasQ, related: related, ann: ann.total };
+  }
+
+  function updateProgress(card, item, pool) {
+    if (!card || !item) return;
+    var bar = card.querySelector('.pw-prog');
+    if (!bar) return;
+    var p = progressOf(item, pool);
+    var fill = bar.querySelector('i');
+    if (fill) fill.style.width = Math.round((p.done / p.total) * 100) + '%';
+    bar.setAttribute('title', '七问已完成 ' + p.done + '/' + p.total);
+    var pill = card.querySelector('.pw-prog-n');
+    if (pill) pill.textContent = p.done + '/' + p.total;
   }
 
   function mark(sec, kind, text) {
@@ -615,6 +664,65 @@ var PulsewrightSix = (function () {
 
     mark(s6, next.length ? 'auto' : 'todo', next.length ? '按相似度排序' : '先多存几篇');
 
+    /* 7 — the library as a whole */
+    var lib = null;
+    try { lib = core.libraryProfile(pool.metas || [], { tags: 8, months: 12 }); } catch (e) { lib = null; }
+    var s7lib = section(doc, root, 7, '这个库的整体画像', lib && lib.span ? lib.span : '');
+    if (!lib || !lib.total) {
+      s7lib.appendChild(el(doc, 'div', 'pw-note', '库里还没有可统计的文献。'));
+      mark(s7lib, 'todo', '还没有数据');
+    } else {
+      var kv3 = el(doc, 'div', 'pw-kv');
+      [['条目', lib.total], ['可读', lib.readable], ['缺摘要', lib.noAbstract], ['重复题名', lib.duplicates]
+      ].forEach(function (p) {
+        var cell = mk(doc, 'div');
+        var b = mk(doc, 'b');
+        b.textContent = String(p[1]);
+        cell.appendChild(b);
+        cell.appendChild(doc.createTextNode(' ' + p[0]));
+        kv3.appendChild(cell);
+      });
+      s7lib.appendChild(kv3);
+
+      if (lib.months.length) {
+        var cap = el(doc, 'div', 'pw-lib-cap');
+        cap.appendChild(el(doc, 'b', null, '入库节奏'));
+        cap.appendChild(el(doc, 'span', null, '最近 ' + lib.months.length + ' 个月 · 最高 ' + lib.peak + ' 篇'));
+        s7lib.appendChild(cap);
+        var hist = el(doc, 'div', 'pw-hist');
+        lib.months.forEach(function (m) {
+          var bar = mk(doc, 'i');
+          var h = lib.peak ? Math.max(2, Math.round((m.count / lib.peak) * 30)) : 2;
+          bar.setAttribute('style', 'height:' + h + 'px');
+          if (m.count === lib.peak && lib.peak > 0) bar.className = 'pw-peak';
+          bar.setAttribute('title', m.month + ' · ' + m.count + ' 篇');
+          hist.appendChild(bar);
+        });
+        s7lib.appendChild(hist);
+      }
+
+      if (lib.tags.length) {
+        var cap2 = el(doc, 'div', 'pw-lib-cap');
+        cap2.appendChild(el(doc, 'b', null, '标签画像'));
+        cap2.appendChild(el(doc, 'span', null, '出现最多的 ' + lib.tags.length + ' 个'));
+        s7lib.appendChild(cap2);
+        var chips3 = el(doc, 'div', 'pw-chips');
+        lib.tags.forEach(function (t) {
+          chips3.appendChild(el(doc, 'span', 'pw-chip', t.tag + ' · ' + t.count));
+        });
+        s7lib.appendChild(chips3);
+      }
+
+      // The one line that makes the numbers actionable: an empty slot here is
+      // the cheapest thing the reader can fix today.
+      var gaps = [];
+      if (lib.noAbstract) gaps.push(lib.noAbstract + ' 篇没摘要');
+      if (lib.noAttachment) gaps.push(lib.noAttachment + ' 篇没 PDF');
+      if (lib.duplicates) gaps.push(lib.duplicates + ' 组题名重复');
+      s7lib.appendChild(el(doc, 'div', 'pw-note', gaps.length ? '待补：' + gaps.join(' · ') : '元数据齐整，可以直接读。'));
+      mark(s7lib, gaps.length ? 'todo' : 'done', gaps.length ? '可补' : '齐整');
+    }
+
     /* reading profile */
     var s7 = section(doc, root, '·', '你的阅读痕迹');
     if (annProfile.total) {
@@ -888,7 +996,13 @@ var PulsewrightSix = (function () {
       chip.addEventListener('click', function () { setMaterial(card, m[0]); });
       mats.appendChild(chip);
     });
+    var prog = mk(doc, 'div');
+    prog.className = 'pw-prog';
+    prog.appendChild(mk(doc, 'i'));
+    var progN = el(doc, 'span', 'pw-prog-n', '0/7');
     bar.appendChild(sub);
+    bar.appendChild(prog);
+    bar.appendChild(progN);
     bar.appendChild(mats);
 
     var body = mk(doc, 'div');
@@ -943,7 +1057,7 @@ var PulsewrightSix = (function () {
       body.appendChild(root);
       try {
         renderItem(doc, root, cur, pool || emptyPool(cur.libraryID));
-        updateProgress(card, cur);
+        updateProgress(card, cur, pool);
       } catch (e) {
         Zotero.logError(e);
         body.appendChild(el(doc, 'div', 'pw-empty', '渲染出错：' + (e && e.message)));
@@ -1080,6 +1194,8 @@ var PulsewrightSix = (function () {
     addEntryPoints: addEntryPoints,
     _currentItem: currentItem,
     _metaOf: metaOf,
+    _renderItem: renderItem,
+    _progressOf: progressOf,
     _readSixNote: readSixNote
   };
 })();
