@@ -336,7 +336,7 @@ eq('render does not throw', err && err.message, null);
 
 var text = textOf(root);
 var secs = root.querySelectorAll('.pw-sec');
-eq('seven sections render', secs.length, 8);
+eq('nine sections render', secs.length, 9);
 
 /* section 1..6 keep their headings */
 ['这本文献讲了什么', '我为什么选它', '库里有相关的吗', '有没有更优解', '读完还有哪些问题', '下一本该读什么'].forEach(function (t) {
@@ -386,9 +386,23 @@ try {
 } catch (e) { err2 = e; }
 eq('render with an empty pool does not throw', err2 && err2.message, null);
 var text2 = textOf(root2);
-ok('empty pool still renders all sections', root2.querySelectorAll('.pw-sec').length === 8);
+ok('empty pool still renders all sections', root2.querySelectorAll('.pw-sec').length === 9);
 ok('empty pool says the library is empty', text2.indexOf('库里还没有可统计的文献') >= 0);
 ok('empty pool says there is nothing to compare', text2.indexOf('库里没有可比的条目') >= 0);
+
+
+/* 3.0.0 — the AI follow-up block and the reading queue */
+ok('AI follow-up button exists', text.indexOf('AI 追问') >= 0);
+ok('AI config button exists', text.indexOf('AI 接口') >= 0);
+ok('AI is off until configured', text.indexOf('未配置') >= 0);
+eq('AI config has three inputs', root.querySelectorAll('.pw-ai-in').length, 3);
+ok('AI output area exists', root.querySelector('.pw-ai-out') !== null);
+ok('AI config panel exists', root.querySelector('.pw-ai-cfg') !== null);
+ok('queue heading present', text.indexOf('接下来读什么') >= 0);
+ok('queue marks a half-answered item', text.indexOf('半答') >= 0);
+ok('queue marks untouched items', text.indexOf('未开始') >= 0);
+ok('queue counts finished items', /0\/3\s*已答完/.test(text), text.match(/\d+\/\d+\s*已答完/) ? 'ok' : 'missing');
+ok('queue skips the current item', root.querySelectorAll('.pw-sec')[8].textContent.indexOf('刻意练习在钢琴教学中的作用') < 0);
 
 /* libraryProfile agrees with what the pane printed */
 var lp = PWCore.libraryProfile(metas, { tags: 8, months: 12 });

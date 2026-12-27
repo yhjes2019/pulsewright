@@ -219,7 +219,7 @@ eq('esc escapes angle brackets', C.esc('<b>'), '&lt;b&gt;');
 eq('esc escapes ampersand first', C.esc('&lt;'), '&amp;lt;');
 
 ok('VERSION is a string', typeof C.VERSION === 'string' && C.VERSION.length > 0);
-eq('export surface', Object.keys(C).length, 31);
+eq('export surface', Object.keys(C).length, 37);
 
 /* ------------------------------------------------------ library profile */
 
@@ -235,6 +235,80 @@ ok('libraryProfile span covers the range', lp.span.indexOf('→') > 0, lp.span);
 eq('libraryProfile on empty', C.libraryProfile([]).total, 0);
 eq('libraryProfile months cap', C.libraryProfile([metaA, metaB], { months: 1 }).months.length, 1);
 eq('libraryProfile tags cap', C.libraryProfile([metaA, metaA, metaB], { tags: 1 }).tags.length, 1);
+
+
+/* ---------------------------------------------------------- reading queue */
+
+const q0 = C.readingQueue([
+  { id: 1, title: 'A', dateAdded: '2026-01-01', why: '', q: '' },
+  { id: 2, title: 'B', dateAdded: '2026-02-01', why: 'why', q: '' },
+  { id: 3, title: 'C', dateAdded: '2026-03-01', why: 'why', q: 'q' },
+  { id: 4, title: 'D', dateAdded: '2026-04-01', why: '', q: '' }
+], { limit: 2 });
+eq('readingQueue total', q0.total, 4);
+eq('readingQueue done', q0.done, 1);
+eq('readingQueue half', q0.half, 1);
+eq('readingQueue none', q0.none, 2);
+eq('readingQueue half comes first', q0.queue[0].id, 2);
+eq('readingQueue then newest untouched', q0.queue[1].id, 4);
+eq('readingQueue next is the head', q0.next.id, 2);
+eq('readingQueue honours limit', q0.queue.length, 2);
+const q1 = C.readingQueue([{ id: 9, title: 'X', dateAdded: '2026-01-01', why: '', q: 'q' }]);
+eq('readingQueue treats questions alone as half', q1.queue[0].status, 'half');
+eq('readingQueue on empty', C.readingQueue([]).next, null);
+
+/* -------------------------------------------------------------------- AI */
+
+eq('aiConfigOf not ready without url', C.aiConfigOf({}).ready, false);
+eq('aiConfigOf local url needs no key', C.aiConfigOf({ baseUrl: 'http://127.0.0.1:11434/v1' }).ready, true);
+eq('aiConfigOf localhost is local', C.aiConfigOf({ baseUrl: 'http://localhost:8080/v1' }).isLocal, true);
+eq('aiConfigOf LAN is local', C.aiConfigOf({ baseUrl: 'http://192.168.1.5:11434/v1' }).isLocal, true);
+eq('aiConfigOf remote without key is not ready', C.aiConfigOf({ baseUrl: 'https://api.deepseek.com/v1' }).ready, false);
+eq('aiConfigOf remote with key is ready', C.aiConfigOf({ baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-x' }).ready, true);
+eq('aiConfigOf remote is not local', C.aiConfigOf({ baseUrl: 'https://api.deepseek.com/v1' }).isLocal, false);
+eq('aiConfigOf trims trailing slash', C.aiConfigOf({ baseUrl: 'https://api.deepseek.com/v1/' }).baseUrl, 'https://api.deepseek.com/v1');
+
+eq('aiFollowupPrompt empty when nothing to go on', C.aiFollowupPrompt({ title: 'T' }, {}), null);
+const fp = C.aiFollowupPrompt({
+  title: '刻意练习', date: '2024', publicationTitle: '音乐教育研究',
+  abstractNote: '摘要正文', tags: ['a', 'b']
+}, { why: '课上讲到', questions: '效度如何' });
+ok('aiFollowupPrompt returns system+user', fp && fp.system.indexOf('3 到 5') > 0 && fp.user.indexOf('刻意练习') >= 0);
+ok('aiFollowupPrompt carries the reader answers',
+  fp.user.indexOf('我为什么选它：课上讲到') >= 0 && fp.user.indexOf('我读完的问题：效度如何') >= 0);
+ok('aiFollowupPrompt carries the abstract', fp.user.indexOf('摘要：摘要正文') >= 0);
+const fpl = C.aiFollowupPrompt({ title: 'T', abstractNote: 'x'.repeat(2000) }, {}, { maxAbstract: 100 });
+ok('aiFollowupPrompt caps the abstract',
+  fpl.user.indexOf('x'.repeat(99)) >= 0 && fpl.user.indexOf('x'.repeat(100)) < 0);
+
+eq('aiParseQuestions strips numbering', C.aiParseQuestions('1. 第一问写的是什么？\n2、第二问又写什么？\n- 太短'),
+  ['第一问写的是什么？', '第二问又写什么？']);
+eq('aiParseQuestions dedupes', C.aiParseQuestions('同样的问题在这里\n同样的问题在这里'), ['同样的问题在这里']);
+eq('aiParseQuestions caps at six',
+  C.aiParseQuestions([1, 2, 3, 4, 5, 6, 7, 8].map(i => '第' + i + '个问题写长一点？').join('\n')).length, 6);
+
+const rq = C.aiRequest({ baseUrl: 'https://api.deepseek.com/v1/', model: 'deepseek-chat', apiKey: 'sk-1' }, 'sys', 'usr');
+eq('aiRequest url', rq.url, 'https://api.deepseek.com/v1/chat/completions');
+eq('aiRequest auth header', rq.headers.Authorization, 'Bearer sk-1');
+const rqBody = JSON.parse(rq.body);
+eq('aiRequest model', rqBody.model, 'deepseek-chat');
+eq('aiRequest messages', rqBody.messages.map(m => m.role).join(','), 'system,user');
+eq('aiRequest no stream', rqBody.stream, false);
+const rqLocal = C.aiRequest({ baseUrl: 'http://127.0.0.1:11434/v1' }, 's', 'u');
+ok('aiRequest omits auth without key', rqLocal.headers.Authorization === undefined);
+eq('aiRequest defaults the model', JSON.parse(rqLocal.body).model, 'deepseek-chat');
+
+eq('aiResponseText reads choices', C.aiResponseText({ choices: [{ message: { content: '问题一\n问题二' } }] }), '问题一\n问题二');
+eq('aiResponseText parses a string body', C.aiResponseText(JSON.stringify({ choices: [{ message: { content: 'ok' } }] })), 'ok');
+let threw = '';
+try { C.aiResponseText({ error: { message: 'bad key' } }); } catch (e) { threw = e.message; }
+eq('aiResponseText surfaces error message', threw, 'bad key');
+threw = '';
+try { C.aiResponseText('not json'); } catch (e) { threw = e.message; }
+ok('aiResponseText throws on non-JSON', threw.length > 0);
+threw = '';
+try { C.aiResponseText({ choices: [] }); } catch (e) { threw = 'thrown'; }
+eq('aiResponseText throws on empty choices', threw, 'thrown');
 
 /* ------------------------------------------------------------- report */
 

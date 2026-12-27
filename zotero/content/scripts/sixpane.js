@@ -121,6 +121,12 @@ var PulsewrightSix = (function () {
     '.pw-hist i.pw-peak{opacity:1;box-shadow:0 0 0 1px rgba(124,156,255,.55);}',
     '.pw-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed color-mix(in srgb,currentColor 14%,transparent);}',
     '.pw-empty-cta{margin-top:10px;}',
+    '.pw-ai-out{display:flex;flex-direction:column;gap:4px;margin-top:7px;}',
+    '.pw-ai-q{font-size:11.5px;line-height:1.45;padding:5px 9px;border-radius:6px;cursor:pointer;border:1px solid var(--fill-quinary,rgba(128,128,128,.35));}',
+    '.pw-ai-q:hover{background:var(--fill-quinary,rgba(128,128,128,.16));}',
+    '.pw-ai-cfg{display:none;flex-direction:column;gap:5px;margin-top:7px;}',
+    '.pw-ai-cfg.pw-on{display:flex;}',
+    '.pw-ai-in{font:inherit;font-size:11.5px;padding:4px 8px;border-radius:5px;box-sizing:border-box;width:100%;border:1px solid var(--fill-quinary,rgba(128,128,128,.35));background:var(--material-background,transparent);color:inherit;}',
     '@supports not (backdrop-filter: blur(1px)){.pw-panel-card{background:var(--material-background,#fff);}}',
   ].join('');
 
@@ -274,6 +280,31 @@ var PulsewrightSix = (function () {
     return n;
   }
 
+  /* ---------------------------------------------------------------- AI */
+
+  // BYOK: the three settings live in Zotero prefs, never in the item or the
+  // note. With no base URL configured nothing in this file opens a socket.
+  var AI_PREF = 'pulsewright.ai.';
+
+  function aiPrefs() {
+    var o = { baseUrl: '', model: '', apiKey: '' };
+    try {
+      o.baseUrl = Zotero.Prefs.get(AI_PREF + 'baseUrl', true) || '';
+      o.model = Zotero.Prefs.get(AI_PREF + 'model', true) || '';
+      o.apiKey = Zotero.Prefs.get(AI_PREF + 'apiKey', true) || '';
+    } catch (e) { /* ignore */ }
+    return core.aiConfigOf(o);
+  }
+
+  function saveAiPrefs(o) {
+    try {
+      Zotero.Prefs.set(AI_PREF + 'baseUrl', String(o.baseUrl || '').trim(), true);
+      Zotero.Prefs.set(AI_PREF + 'model', String(o.model || '').trim(), true);
+      Zotero.Prefs.set(AI_PREF + 'apiKey', String(o.apiKey || '').trim(), true);
+    } catch (e) { /* ignore */ }
+    return aiPrefs();
+  }
+
   function injectStyle(doc) {
     if (!doc) return;
     var old = doc.getElementById(STYLE_ID);
@@ -323,6 +354,7 @@ var PulsewrightSix = (function () {
   var notifierID = null;
   var lastRoot = null;
   var lastBody = null;
+  var panelShow = null;
 
   function emptyPool(libID) {
     return { libID: libID, at: 0, metas: [], docs: [], index: new Map(), ready: false };
@@ -459,6 +491,189 @@ var PulsewrightSix = (function () {
       if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openItem(meta.id); }
     });
     return row;
+  }
+
+
+  /* AI 追问 — the only place in the add-on that talks to anything. It sends
+     the item's metadata, abstract and the reader's own two answers to the
+     OpenAI-compatible endpoint the reader configured; nothing leaves the
+     machine until they click the button. */
+  function renderAiFollowup(doc, sec, meta, whyTa, qTa) {
+    var ai = aiPrefs();
+    var row = el(doc, 'div', 'pw-row');
+    var btn = el(doc, 'button', 'pw-btn', 'AI 追问');
+    btn.type = 'button';
+    btn.setAttribute('title', '按你配置的接口，就第 2、5 问再追问 3–5 个问题（会发送题录、摘要和你的两段回答）');
+    var cfgBtn = el(doc, 'button', 'pw-btn', 'AI 接口');
+    cfgBtn.type = 'button';
+    var status = el(doc, 'span', 'pw-note', ai.ready
+      ? '已配置 · ' + (ai.isLocal ? '本机' : '远程') + ' · 只在点「AI 追问」时发送'
+      : '未配置，不联网');
+    var out = el(doc, 'div', 'pw-ai-out');
+
+    var cfg = el(doc, 'div', 'pw-ai-cfg');
+    cfg.appendChild(el(doc, 'div', 'pw-note',
+      '只保存在本机 Zotero 设置里，不进笔记、不进导出。接口要兼容 OpenAI 的 /chat/completions。'));
+    var inUrl = mk(doc, 'input');
+    inUrl.className = 'pw-ai-in';
+    inUrl.type = 'text';
+    inUrl.value = ai.baseUrl || '';
+    inUrl.setAttribute('placeholder', '接口地址，例如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1');
+    var inModel = mk(doc, 'input');
+    inModel.className = 'pw-ai-in';
+    inModel.type = 'text';
+    inModel.value = ai.model || '';
+    inModel.setAttribute('placeholder', '模型名，例如 deepseek-chat / qwen2.5:7b');
+    var inKey = mk(doc, 'input');
+    inKey.className = 'pw-ai-in';
+    inKey.type = 'password';
+    inKey.value = '';
+    inKey.setAttribute('placeholder', ai.hasKey ? 'API Key 已保存（留空保持不变）' : 'API Key（本机地址可留空）');
+    cfg.appendChild(inUrl);
+    cfg.appendChild(inModel);
+    cfg.appendChild(inKey);
+    var cfgRow = el(doc, 'div', 'pw-row');
+    var saveBtn = el(doc, 'button', 'pw-btn pw-primary', '保存');
+    saveBtn.type = 'button';
+    var clearBtn = el(doc, 'button', 'pw-btn', '清除');
+    clearBtn.type = 'button';
+    cfgRow.appendChild(saveBtn);
+    cfgRow.appendChild(clearBtn);
+    cfg.appendChild(cfgRow);
+
+    saveBtn.addEventListener('click', function () {
+      var keep = '';
+      try { keep = Zotero.Prefs.get(AI_PREF + 'apiKey', true) || ''; } catch (e2) { keep = ''; }
+      var typed = String(inKey.value || '').trim();
+      ai = saveAiPrefs({ baseUrl: inUrl.value, model: inModel.value, apiKey: typed || keep });
+      inKey.value = '';
+      inKey.setAttribute('placeholder', ai.hasKey ? 'API Key 已保存（留空保持不变）' : 'API Key（本机地址可留空）');
+      status.textContent = ai.ready
+        ? '已保存 · ' + (ai.isLocal ? '本机' : '远程') + ' · 只在点「AI 追问」时发送'
+        : '已保存 · 还差接口地址（或远程接口的 Key）';
+      cfg.classList.remove('pw-on');
+    });
+    clearBtn.addEventListener('click', function () {
+      saveAiPrefs({ baseUrl: '', model: '', apiKey: '' });
+      ai = aiPrefs();
+      inUrl.value = '';
+      inModel.value = '';
+      inKey.value = '';
+      status.textContent = '已清除，不联网';
+    });
+    cfgBtn.addEventListener('click', function () { cfg.classList.toggle('pw-on'); });
+
+    btn.addEventListener('click', function () {
+      ai = aiPrefs();
+      if (!ai.ready) {
+        cfg.classList.add('pw-on');
+        status.textContent = '先填接口地址和模型（本机地址可不填 Key）';
+        return;
+      }
+      if (!(typeof Zotero !== 'undefined' && Zotero.HTTP && typeof Zotero.HTTP.request === 'function')) {
+        status.textContent = '这个环境里没有可用的网络模块';
+        return;
+      }
+      var prompt = core.aiFollowupPrompt(meta, { why: whyTa.value, questions: qTa.value });
+      if (!prompt) {
+        status.textContent = '先写一两句第 2 或第 5 问（或补上摘要），再让 AI 追问';
+        return;
+      }
+      var req = core.aiRequest(ai, prompt.system, prompt.user);
+      btn.disabled = true;
+      status.textContent = '正在问 AI…';
+      out.textContent = '';
+      Zotero.HTTP.request('POST', req.url, {
+        headers: req.headers,
+        body: req.body,
+        timeout: 45000,
+        successCodes: false
+      }).then(function (xhr) {
+        btn.disabled = false;
+        if (!xhr || xhr.status < 200 || xhr.status >= 300) {
+          throw new Error('接口返回 ' + ((xhr && xhr.status) || '空'));
+        }
+        var list = core.aiParseQuestions(core.aiResponseText(xhr.responseText));
+        if (!list.length) { status.textContent = 'AI 没有给出可用的追问'; return; }
+        status.textContent = 'AI 追问 · 点一条加到第 5 问';
+        list.forEach(function (q) {
+          var chip = el(doc, 'div', 'pw-ai-q', '+ ' + q);
+          chip.setAttribute('role', 'button');
+          chip.setAttribute('tabindex', '0');
+          chip.addEventListener('click', function () {
+            var cur = String(qTa.value || '').trim();
+            if (cur.indexOf(q) !== -1) return;
+            qTa.value = cur ? cur.replace(/[\n；;]\s*$/, '') + '\n' + q : q;
+            try { qTa.focus(); } catch (e3) { /* ignore */ }
+          });
+          out.appendChild(chip);
+        });
+      }).catch(function (e2) {
+        btn.disabled = false;
+        status.textContent = 'AI 请求失败：' + ((e2 && e2.message) ? e2.message : e2);
+      });
+    });
+
+    row.appendChild(btn);
+    row.appendChild(cfgBtn);
+    row.appendChild(status);
+    sec.appendChild(row);
+    sec.appendChild(cfg);
+    sec.appendChild(out);
+  }
+
+  /* "What should I read next?" — the half-answered items first. Clicking a
+     row selects the item in Zotero and, if the pane is open, repaints it. */
+  function renderQueue(doc, root, pool, currentId) {
+    var metas = (pool && pool.metas) || [];
+    var rows = [];
+    var cap = Math.min(metas.length, 300);
+    for (var i = 0; i < cap; i++) {
+      var m = metas[i];
+      var why = '';
+      var q = '';
+      try {
+        var it = Zotero.Items.get(m.id);
+        var six = it ? readSixNote(it) : null;
+        if (six) { why = six.data.why || ''; q = six.data.questions || ''; }
+      } catch (e) { /* ignore */ }
+      rows.push({ id: m.id, title: m.title || '', dateAdded: m.dateAdded || '', why: why, q: q });
+    }
+    var qd = core.readingQueue(rows, { limit: 6 });
+    var sec = section(doc, root, '→', '接下来读什么', qd.total ? (qd.done + '/' + qd.total + ' 已答完') : '');
+    mark(sec, qd.queue.length ? 'auto' : 'done', qd.queue.length ? '半答优先' : '都答完了');
+    var shown = qd.queue.filter(function (r) { return String(r.id) !== String(currentId); }).slice(0, 4);
+    if (!shown.length) {
+      sec.appendChild(el(doc, 'div', 'pw-note',
+        qd.total ? '库里没有待接着读的条目了。' : '库里还没有其他条目。'));
+      return;
+    }
+    shown.forEach(function (r) {
+      var rowEl = el(doc, 'div', 'pw-hit');
+      rowEl.setAttribute('role', 'button');
+      rowEl.setAttribute('tabindex', '0');
+      rowEl.appendChild(el(doc, 'div', 'pw-hit-t', r.title || '(无标题)'));
+      var meta = el(doc, 'div', 'pw-hit-m');
+      var bits = r.status === 'half'
+        ? ['半答', r.hasWhy ? '已写为什么' : '', r.hasQ ? '已写问题' : ''].filter(Boolean).join(' · ')
+        : '未开始';
+      meta.appendChild(el(doc, 'span', 'pw-pill' + (r.status === 'half' ? ' todo' : ''), bits));
+      rowEl.appendChild(meta);
+      var go = function () {
+        try { openItem(r.id); } catch (e) { /* ignore */ }
+        if (panelShow) {
+          try {
+            var target = Zotero.Items.get(r.id);
+            if (target) panelShow(target);
+          } catch (e2) { /* ignore */ }
+        }
+      };
+      rowEl.addEventListener('click', go);
+      rowEl.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); }
+      });
+      sec.appendChild(rowEl);
+    });
   }
 
   function renderItem(doc, root, item, pool) {
@@ -641,6 +856,9 @@ var PulsewrightSix = (function () {
     bar.appendChild(status);
     s5.appendChild(bar);
 
+    /* AI 追问 — optional, off until the reader configures an endpoint */
+    renderAiFollowup(doc, s5, meta, whyTa, qTa);
+
     /* 6 — what next */
     var s6 = section(doc, root, 6, '下一本该读什么');
     var nextPool = rankedMetas.filter(function (r) { return String(r.meta.id) !== String(item.id); });
@@ -775,6 +993,9 @@ var PulsewrightSix = (function () {
       acts.appendChild(nextAnn);
     }
     s7.appendChild(acts);
+
+    /* → what to read next, computed from the whole library */
+    renderQueue(doc, root, pool, item.id);
   }
 
   function paint(doc, body, item, pool) {
@@ -857,6 +1078,7 @@ var PulsewrightSix = (function () {
   }
 
   function closePanel(doc) {
+    panelShow = null;
     var old = doc && doc.getElementById(PANEL_ID);
     if (!old) return;
     try {
@@ -1076,6 +1298,7 @@ var PulsewrightSix = (function () {
         loadPool(it.libraryID).then(function (p2) { if (p2) paint(p2); });
       }
     }
+    panelShow = show;
     function step(dir) {
       if (!cur) { flash('先选中一条文献'); return; }
       var list = siblingItems();
@@ -1196,6 +1419,7 @@ var PulsewrightSix = (function () {
     _metaOf: metaOf,
     _renderItem: renderItem,
     _progressOf: progressOf,
-    _readSixNote: readSixNote
+    _readSixNote: readSixNote,
+    _aiPrefs: aiPrefs
   };
 })();

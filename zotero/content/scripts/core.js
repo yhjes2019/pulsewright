@@ -15,7 +15,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  var VERSION = '2.0.0';
+  var VERSION = '3.0.0';
 
   // ---------------------------------------------------------------------
   // Text
@@ -629,6 +629,191 @@
     return out;
   }
 
+
+  /* ------------------------------------------------------------ reading */
+
+  /**
+   * "What should I read next?" — ordered by how close each item is to being
+   * finished, not by how recently it arrived. A paper whose second question
+   * is answered but whose fifth is not is one step from done; an untouched
+   * one is not.
+   *
+   * rows: [{ id, title, dateAdded, why, q }] — why / q are the two answers
+   * the reader wrote (falsy when missing).
+   */
+  function readingQueue(rows, opts) {
+    var o = opts || {};
+    var limit = typeof o.limit === 'number' ? o.limit : 5;
+    var list = Array.isArray(rows) ? rows : [];
+    var out = { total: list.length, done: 0, half: 0, none: 0, queue: [], next: null };
+    var rest = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i] || {};
+      var hasWhy = !!(r.why && String(r.why).trim());
+      var hasQ = !!(r.q && String(r.q).trim());
+      if (hasWhy && hasQ) { out.done++; continue; }
+      var row = {
+        id: r.id,
+        title: r.title || '',
+        status: (hasWhy || hasQ) ? 'half' : 'none',
+        hasWhy: hasWhy,
+        hasQ: hasQ,
+        dateAdded: r.dateAdded || ''
+      };
+      if (row.status === 'half') out.half++; else out.none++;
+      rest.push(row);
+    }
+    // Half-answered first, then newest first — ties keep their input order.
+    rest.sort(function (a, b) {
+      if (a.status !== b.status) return a.status === 'half' ? -1 : 1;
+      if (a.dateAdded < b.dateAdded) return 1;
+      if (a.dateAdded > b.dateAdded) return -1;
+      return 0;
+    });
+    out.queue = rest.slice(0, limit);
+    out.next = out.queue.length ? out.queue[0] : null;
+    return out;
+  }
+
+  /* ----------------------------------------------------------------- AI */
+
+  function aiHostOf(url) {
+    var m = /^[a-z]+:\/\/([^\/:?#]+)/i.exec(String(url || '').trim());
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  /**
+   * A loopback / LAN endpoint: no API key needed, and the data never leaves
+   * the local network. Anything else is treated as a remote endpoint that
+   * needs a key before a request is allowed.
+   */
+  function aiIsLocal(url) {
+    var h = aiHostOf(url);
+    if (!h) return false;
+    if (h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1' || h === '0.0.0.0') return true;
+    if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return true;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+    return false;
+  }
+
+  /**
+   * Normalise the three AI settings. Nothing here talks to the network: it
+   * only decides whether a request would be allowed and whether a key is
+   * required (a local endpoint usually has none).
+   */
+  function aiConfigOf(obj) {
+    var o = obj || {};
+    var baseUrl = String(o.baseUrl || '').trim().replace(/\/+$/, '');
+    var model = String(o.model || '').trim();
+    var apiKey = String(o.apiKey || '').trim();
+    var isLocal = aiIsLocal(baseUrl);
+    var valid = /^https?:\/\/[^\s\/]+/i.test(baseUrl);
+    return {
+      baseUrl: baseUrl,
+      model: model,
+      hasKey: !!apiKey,
+      isLocal: isLocal,
+      ready: valid && (isLocal || !!apiKey)
+    };
+  }
+
+  /**
+   * Prompt for "AI 追问". Hand the model only what the reader already has —
+   * title, abstract, and the two answers they wrote. It asks follow-ups; it
+   * does not summarise or grade anything. Returns null when there is nothing
+   * to work from.
+   */
+  function aiFollowupPrompt(meta, six, opts) {
+    var o = opts || {};
+    var m = meta || {};
+    var s = six || {};
+    var why = String(s.why || '').trim();
+    var q = String(s.questions || '').trim();
+    var abs = truncate(String(m.abstractNote || '').trim(),
+      typeof o.maxAbstract === 'number' ? o.maxAbstract : 900);
+    if (!abs && !why && !q) return null;
+    var system = '你在帮一个研究者精读一篇文献。根据给出的题录、摘要和读者自己写下的两段回答，' +
+      '顺着他的关注点再提出 3 到 5 个具体、可查证的问题，帮他读原文时带着问题读。' +
+      '每行只写一个问题的正文：不要编号、不要解释、不要客套，也不要编造摘要里没有的结论。';
+    var lines = [];
+    lines.push('标题：' + (m.title || '(无标题)'));
+    if (year4(m.date)) lines.push('年份：' + year4(m.date));
+    if (m.publicationTitle) lines.push('来源：' + m.publicationTitle);
+    if (m.DOI) lines.push('DOI：' + m.DOI);
+    if (m.tags && m.tags.length) lines.push('标签：' + m.tags.slice(0, 8).join('、'));
+    if (abs) lines.push('摘要：' + abs);
+    if (why) lines.push('我为什么选它：' + why);
+    if (q) lines.push('我读完的问题：' + q);
+    return { system: system, user: lines.join('\n') };
+  }
+
+  /**
+   * One question per line, numbering / bullets stripped, short echoes and
+   * duplicates dropped, capped at six.
+   */
+  function aiParseQuestions(text) {
+    var raw = String(text == null ? '' : text).replace(/\r/g, '');
+    var lines = raw.split('\n');
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < lines.length; i++) {
+      var s = lines[i]
+        .replace(/^\s*(?:[-*•]|\d+\s*[.、)）:：])\s*/, '')
+        .replace(/^["'“”「」]+|["'“”「」]+$/g, '')
+        .trim();
+      if (!s || s.length < 6) continue;
+      if (out.length >= 6) break;
+      var key = s.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      out.push(s.length > 160 ? s.slice(0, 160) + '…' : s);
+    }
+    return out;
+  }
+
+  /**
+   * OpenAI-compatible chat/completions request, built as plain data so the
+   * whole thing can be tested without touching the network.
+   */
+  function aiRequest(cfg, system, user, opts) {
+    var o = opts || {};
+    var c = cfg || {};
+    var headers = { 'Content-Type': 'application/json' };
+    if (c.apiKey) headers.Authorization = 'Bearer ' + c.apiKey;
+    return {
+      url: String(c.baseUrl || '').replace(/\/+$/, '') + '/chat/completions',
+      headers: headers,
+      body: JSON.stringify({
+        model: c.model || 'deepseek-chat',
+        messages: [
+          { role: 'system', content: String(system || '') },
+          { role: 'user', content: String(user || '') }
+        ],
+        temperature: 0.4,
+        max_tokens: typeof o.maxTokens === 'number' ? o.maxTokens : 600,
+        stream: false
+      })
+    };
+  }
+
+  /** Pull choices[0].message.content out of a response body; throw otherwise. */
+  function aiResponseText(json) {
+    var data = json;
+    if (typeof json === 'string') {
+      try { data = JSON.parse(json); } catch (e) { throw new Error('接口返回的不是 JSON'); }
+    }
+    if (!data || typeof data !== 'object') throw new Error('接口返回为空');
+    if (data.error) {
+      var msg = typeof data.error === 'string' ? data.error : (data.error.message || '接口报错');
+      throw new Error(String(msg));
+    }
+    var ch = data.choices;
+    if (ch && ch.length && ch[0] && ch[0].message && typeof ch[0].message.content === 'string') {
+      return ch[0].message.content;
+    }
+    throw new Error('接口返回里没有 choices[0].message.content');
+  }
+
   return {
     VERSION: VERSION,
     STOPWORDS: STOPWORDS,
@@ -660,6 +845,12 @@
     whyHints: whyHints,
     compareFacts: compareFacts,
     alternativeFacts: alternativeFacts,
-    libraryProfile: libraryProfile
+    libraryProfile: libraryProfile,
+    readingQueue: readingQueue,
+    aiConfigOf: aiConfigOf,
+    aiFollowupPrompt: aiFollowupPrompt,
+    aiParseQuestions: aiParseQuestions,
+    aiRequest: aiRequest,
+    aiResponseText: aiResponseText
   };
 });
