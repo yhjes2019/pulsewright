@@ -2423,3 +2423,104 @@
 @media (prefers-reduced-motion: reduce) {
   .kp-rhythm-bars i { transition: none; }
 }
+
+/* ---------- v3.0.0：下一步（think）+ AI 复盘 ---------- */
+.kp-think-item {
+  padding: 8px 10px;
+  margin-top: 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+}
+
+.kp-think-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.kp-think-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.kp-think-kind {
+  color: var(--kp-accent, #7c9cff);
+  font-weight: 600;
+}
+
+.kp-think-text {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-normal);
+  word-break: break-word;
+}
+
+.kp-think-mom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kp-think-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.kp-think-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.kp-think-chip.is-up {
+  color: var(--kp-accent-2, #4ecdc4);
+  background: rgba(78, 205, 196, 0.12);
+}
+
+.kp-ai-select {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 22, 28, 0.6);
+  color: var(--text-normal);
+}
+
+.kp-ai-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.kp-ai-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 10px 0 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-normal);
+}
+
+.kp-ai-qs {
+  margin: 10px 0 4px;
+  padding-left: 20px;
+  line-height: 1.8;
+  font-size: 13px;
+}

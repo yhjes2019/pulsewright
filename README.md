@@ -32,7 +32,7 @@ Obsidian 自带的反向链接和图谱解决不了这些。市面上的同类�
 
 **1.1.0 多了一个 Zotero 端。**同一个问题换了个地方问：在 Obsidian 里是「我在意的事断没断」，在 Zotero 里是「这篇存下来的文献，我到底读懂了没有」。六问做成一个弹窗，按 1→7 走一遍就是一次精读，可以按列表顺序一篇篇翻过去。两端共用同一套算法和同一份发布节奏，各装各的，都不联网。详细清单在 [CHANGELOG.md](CHANGELOG.md)。
 
-它不发请求。不是「默认关闭」那种不发，是代码里压根没有发请求的那几行——`main.js` 全文只有一句 `require('obsidian')`，没有 `fetch`、没有 `XMLHttpRequest`、没有 `requestUrl`，也没有任何一个 http 地址。断网照常用。
+**默认不联网。** 不填 AI 接口时，它一个请求都不发——剪藏、统计、复盘、分享卡全部在本地算完，断网照常用。只有你自己在设置里填好一个 OpenAI 兼容接口（比如 DeepSeek / 本机 Ollama），再亲手点「AI 复盘」或「问 AI」按钮，它才会用 Obsidian 自带的 `requestUrl` 把当次那一段统计摘要发出去。发什么、发到哪，按钮下面都写着；不点就不发。
 
 它也不校验授权。装上就是全功能，没有试用期、没有设备指纹、没有激活码。
 
@@ -52,7 +52,7 @@ Obsidian 自带的反向链接和图谱解决不了这些。市面上的同类�
 
 左上角那个 `今天 ▾` 点开是四栏：**现在 / 时间 / 内容 / 做事**。常用的两页在第一栏，其余收在下面，不占视线；不点它的时候，你看不到任何页签。
 
-一共十一个页面。
+一共十二个页面。
 
 **今天** —— 默认页，也是我每天唯一会看的一页。三个数字：今天写了多少字、动过哪几篇、连着写了几天。每个数字底下跟一行参照（比昨天多/少多少、近七天日均、最长连了几天），不让你对着一串数字猜好坏。
 
@@ -81,6 +81,8 @@ Obsidian 自带的反向链接和图谱解决不了这些。市面上的同类�
 **知识复盘** —— 本周和上周并排，四项指标各自涨跌。可以一键生成周报 Markdown，复制走或者直接写进库里。
 
 **笔记地图** —— 标签云、目录分布、孤儿笔记（没有任何笔记链进来）、断链（链到不存在的标题）、久未更新（阈值可设），加上按标题或路径搜笔记。整张地图可以导出成 Markdown 存回库里。
+
+**下一步**（3.0.0 新增）—— 三张清单回答「接下来写什么」：**悬而未决的问题**（笔记里以问号结尾的行、带 TODO / 待查 / 待补 的行，按时间从近到远）、**开了头的草稿**（1–120 词、至少两天没动的笔记）、**标签热度变化**（近 30 天对比前 30 天，哪些标签升温、哪些降温）。点任意一条直接打开那篇笔记。下面还有一张 AI 卡：配好接口后点一下，让模型基于这三张清单给出 3–5 个「这周该问自己的问题」。
 
 **洞察** —— 这块回答的是「我怎么写的」而不是「我写了多少」。写作时段是个 7×24 的网格，能看出你是夜猫子还是早起型；笔记健康度分 A/B/C/D 四档；还有近似重复的标题、标签共现。这一页原来算得慢（两百篇要 150 毫秒），现在相似标题的比较算法重写过，快了 3.5 倍，结果也会缓存。
 
@@ -150,6 +152,17 @@ PNG 是拿 canvas 现转的，不用装任何东西。万一某个环境里拿�
 图上还是只有数字：这一周的贡献分、活跃几天、写了多少字、动了几篇、加了几个链接、连着写了几天、最好的一天。文字版是同一份口径的纯文本，粘到周记、月报、群里都行。
 
 周报卡和分享卡都不会写进任何笔记标题。如果你只是想要一张能发出去的东西，这两个按钮是同一件事的两种尺寸。
+
+## AI 复盘（3.0.0，BYOK，默认关闭）
+
+这一版加了两处 AI 能力，都遵守同一条规矩：**没配接口就不存在**。
+
+- **AI 复盘**（知识复盘页最下面）：选区间（这一周 / 近 30 天）和语气（平实 / 教练 / 尖锐），可选是否带上「改动最多的笔记路径」，点一下按钮，模型按「一句总体判断 + 2–3 条依据 + 1 个下周动作」给一段不超过 300 字的复盘。结果可以复制，也可以一键写进 `复盘/AI复盘-<日期>.md`。
+- **AI 提问**（下一步页最下面）：把三张清单（问题 / 草稿 / 标签热度）交给模型，让它给 3–5 个这周该问自己的问题。
+
+配置在「设置 → AI 复盘（可选，默认关闭）」，三项：接口地址（任何 OpenAI 兼容接口，如 `https://api.deepseek.com/v1`、`https://api.openai.com/v1`、`http://127.0.0.1:11434/v1`）、模型名、API Key。本机地址（localhost / 127.0.0.1）不填 Key 也能用。Key 只存在本机插件的 `data.json` 里，不进导出、不进分享卡、不进周报。
+
+发出去的东西只有统计摘要：区间天数、贡献分、词数、新建数、内链、修订、活跃天数、最高一天、标签列表，以及（可选）改动最多的最多 12 篇笔记路径。**不发任何笔记正文。**
 
 ## Zotero 端
 
@@ -310,7 +323,7 @@ CSV 的列是 `date,score,words,notes,links,revisions,focus_sec,interact_sec,qua
 
 这几条是硬承诺，你对着代码就能核。
 
-**不联网。** `main.js` 里只有一行 `require('obsidian')`，没有 `fetch`、没有 `XMLHttpRequest`、没有 `requestUrl`，全文也找不到一个 `http(s)://` 地址。断网照常用，功能一个不少。
+**默认不联网。** 代码里没有 `fetch`、没有 `XMLHttpRequest`、没有任何写死的 `http(s)://` 地址；唯一会发请求的地方是 `requestUrl`，只在你填了 AI 接口并点了「AI 复盘 / 问 AI」按钮时才会被调用，目标是你在设置里填的那个地址。不配 AI、不点按钮，断网照常用，功能一个不少。
 
 **不上传任何东西。** 没有遥测，没有崩溃上报，没有匿名统计。
 
@@ -318,7 +331,7 @@ CSV 的列是 `date,score,words,notes,links,revisions,focus_sec,interact_sec,qua
 
 **不读非 Markdown 文件。** 索引只走 `vault.getMarkdownFiles()`。
 
-**没有授权校验。** 不存在设备指纹、license 验签、试用期，也没有任何「联网激活后才能用」的功能。装上就是全部十一个页面。
+**没有授权校验。** 不存在设备指纹、license 验签、试用期，也没有任何「联网激活后才能用」的功能。装上就是全部十二个页面。
 
 **Zotero 端同样不联网。** 它只调 `Zotero.Items` / `Zotero.Collections` 这些进程内的接口，不起本地 http 服务、不连任何外部地址；六问的答案写进文献子笔记，直接进你自己的 Zotero 库。
 
@@ -415,7 +428,7 @@ CI 在 `.github/workflows/test.yml`，`ubuntu-latest` + Node 20，跑 `node --ch
 
 Zotero 端支持 **7.0 – 10.x**，没有官方插件目录，只能手动装 `.xpi`；六问面板在 Zotero **10.0.8** 上实测过。
 
-我在 Obsidian **1.15.0**（Electron 43 / Chromium 150）上把十一个页面都过了一遍，截图是在 Windows、175% 缩放下拍的。
+我在 Obsidian **1.15.0**（Electron 43 / Chromium 150）上把十一个页面都过了一遍，3.0.0 的新页面与 AI 卡片在同一环境验证，截图是在 Windows、175% 缩放下拍的。
 
 界面是简体中文，代码注释也是中文，**没有 i18n 框架**——没有语言切换，也不跟随 Obsidian 的语言设置。想要英文界面得改 `main.js` 里的字符串，欢迎提 PR 做正经的 i18n。
 
@@ -435,7 +448,7 @@ Copyright (c) 2026 Luo
 
 **Pulsewright** is a local-only analytics dashboard for your Obsidian vault. It reads your Markdown files, turns them into a set of numbers about how you have been writing, and draws them. That is the whole job.
 
-There is no account, no licence key, no trial, no telemetry, and no network code at all. The plugin's only `require` is `require('obsidian')` — no `fetch`, no `XMLHttpRequest`, no `requestUrl`, no URL string anywhere in `main.js`. It works with the machine offline. Your `.md` files are read, never modified; the only writes go to `data.json` and a `Pulse/` folder inside the vault.
+There is no account, no licence key, no trial, no telemetry, and no network code by default. No `fetch`, no `XMLHttpRequest`, no hard-coded URL anywhere in `main.js`. The only network call is `requestUrl`, and only when you configure an OpenAI-compatible endpoint yourself and click an AI button — the request goes to the endpoint you entered and contains only the period summary described above. Without AI configured the plugin never touches the network. Your `.md` files are read, never modified; the only writes go to `data.json` and a `Pulse/` folder inside the vault.
 
 I built it for my own vault after three years of notes, because I could not answer questions like "how much did I actually write this month", "which weeks were completely empty", or "that 3,000-word essay — did I ever open it again". Backlinks and the graph view do not answer those, and the dashboards I tried wanted a sign-up or a licence check first. This one computes locally and then gets out of the way.
 
@@ -520,7 +533,7 @@ Fourteen options, all in the plugin's own settings tab: the lanes you care about
 
 ### Privacy
 
-- No network: the only `require` in `main.js` is `require('obsidian')`; there is no `fetch`, `XMLHttpRequest`, `requestUrl`, or any URL.
+- No network by default: no `fetch`, `XMLHttpRequest`, or hard-coded URL; the optional AI features only call the endpoint you configure, and only when you click.
 - No upload, no telemetry, no crash reporting.
 - Your `.md` files are read-only to this plugin. Writes go only to `data.json` and the `Pulse/` data folder.
 - No license verification, no device fingerprint, no trial period.
